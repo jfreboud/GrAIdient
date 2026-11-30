@@ -2692,9 +2692,6 @@ class LayerNormalizationGPU: LayerWeightsNormalization
 /// A layer that applies layer normalization in the CPU execution context.
 public class RMSNormalization: LayerWeightsNormalization
 {
-    /// Slight modification to avoid "divide by 0" errors.
-    let _Ɛ: Double = 1e-5
-    
     ///
     /// Array of weights to scale the normalization result.
     /// Shape ~ (nbNeurons,).
@@ -2848,7 +2845,8 @@ public class RMSNormalization: LayerWeightsNormalization
                         batch: batch, seq: seq, elem: elem
                     ),
                     Ɣ: Ɣ,
-                    addUnitOffset: layer.addUnitOffset
+                    addUnitOffset: layer.addUnitOffset,
+                    eps: layer._eps
                 )
                 layer.setOutsGC(
                     batch: batch, seq: seq, elem: elem, outs: outs
@@ -2896,7 +2894,8 @@ public class RMSNormalization: LayerWeightsNormalization
                 let (outs, xHat, σ2) = Normalization.forwardΣ(
                     outs: layer.getOuts(batch: batch, seq: seq),
                     Ɣ: Ɣ,
-                    addUnitOffset: layer.addUnitOffset
+                    addUnitOffset: layer.addUnitOffset,
+                    eps: layer._eps
                 )
                 layer.setOuts(batch: batch, seq: seq, outs: outs)
                 
@@ -2930,7 +2929,8 @@ public class RMSNormalization: LayerWeightsNormalization
                 xHat: _xHat[seq + sequence * batch],
                 σ2: _σ2[seq + sequence * batch],
                 Ɣ: Ɣ,
-                addUnitOffset: layer.addUnitOffset
+                addUnitOffset: layer.addUnitOffset,
+                eps: layer._eps
             )
             layer.setDelta(batch: batch, seq: seq, delta: delta2)
             
@@ -3095,6 +3095,7 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         let pAddUnitOffset: [UInt32] = layer.addUnitOffset ? [1] : [0]
+        let pEps: [Float] = [Float(layer._eps)]
         
         if _xHat == nil
         {
@@ -3113,8 +3114,9 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pSequence, atIndex: 4)
         command.setBytes(pAddUnitOffset, atIndex: 5)
-        command.setBuffer(layer.outs.metal, atIndex: 6)
-        command.setBuffer(_xHat.metal, atIndex: 7)
+        command.setBytes(pEps, atIndex: 6)
+        command.setBuffer(layer.outs.metal, atIndex: 7)
+        command.setBuffer(_xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons,
@@ -3166,6 +3168,7 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         let pAddUnitOffset: [UInt32] = layer.addUnitOffset ? [1] : [0]
+        let pEps: [Float] = [Float(layer._eps)]
         
         let command = MetalKernel.get.createCommand(
             "backwardRMSNormSeq", deviceID: _deviceID
@@ -3178,7 +3181,8 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pSequence, atIndex: 6)
         command.setBytes(pAddUnitOffset, atIndex: 7)
-        command.setBuffer(layer.delta.metal, atIndex: 8)
+        command.setBytes(pEps, atIndex: 8)
+        command.setBuffer(layer.delta.metal, atIndex: 9)
         
         command.dispatchThreads(
             width: _nbNeurons,

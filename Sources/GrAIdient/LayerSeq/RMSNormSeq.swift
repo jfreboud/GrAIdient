@@ -16,6 +16,9 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     /// Whether to add unit offset or not.
     var addUnitOffset: Bool
     
+    /// Value added to the mean square to avoid division by zero.
+    let _eps: Double
+    
     /// Whether to compute weights' gradients or not.
     public var computeDeltaWeights: Bool = true
     
@@ -88,6 +91,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     {
         case norm
         case addUnitOffset
+        case eps
     }
     
     ///
@@ -97,14 +101,17 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     ///     - layerPrev: Previous layer that has been queued to the model.
     ///     - activation: The activation function.
     ///     - addUnitOffset: Whether to add unit offset or not.
+    ///     - eps: Value added to the mean square to avoid division by zero.
     ///     - params: Contextual parameters linking to the model.
     ///
     public init(layerPrev: LayerSeq,
                 activation: String?,
                 addUnitOffset: Bool,
+                eps: Double,
                 params: GrAI.Model.Params)
     {
         self.addUnitOffset = addUnitOffset
+        self._eps = eps
         
         super.init(layerPrev: layerPrev,
                    sequence: layerPrev.sequence,
@@ -127,6 +134,9 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     {
         let values = try decoder.container(keyedBy: Keys.self)
         addUnitOffset = try values.decode(Bool.self, forKey: .addUnitOffset)
+        _eps = try values.decodeIfPresent(
+            Double.self, forKey: .eps
+        ) ?? 1e-5
         _norm = try values.decodeIfPresent(
             LayerWeightsNormalization.self, forKey: .norm
         )
@@ -148,6 +158,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     {
         var container = encoder.container(keyedBy: Keys.self)
         try container.encode(addUnitOffset, forKey: .addUnitOffset)
+        try container.encode(_eps, forKey: .eps)
         if let norm = _normGPU
         {
             try container.encode(norm, forKey: Keys.norm)
@@ -185,6 +196,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
             layerPrev: layerPrev,
             activation: _activation?.name,
             addUnitOffset: addUnitOffset,
+            eps: _eps,
             params: params
         )
         if inPlace
@@ -229,6 +241,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
             layerPrev: layerPrev,
             activation: nil,
             addUnitOffset: addUnitOffset,
+            eps: _eps,
             params: params
         )
         if inPlace
@@ -266,6 +279,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
             layerPrev: layerPrev,
             activation: nil,
             addUnitOffset: addUnitOffset,
+            eps: _eps,
             params: params
         )
         // only one of them should be cloned

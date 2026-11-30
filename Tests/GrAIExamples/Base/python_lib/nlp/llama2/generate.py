@@ -44,7 +44,7 @@ def generate(
         hidden_dim=11008,
         n_heads=32,
         n_kv_heads=32,
-        norm_eps=1e-5,
+        norm_eps=1e-6,
         vocab_size=32000,
         rope_theta=10000
     )

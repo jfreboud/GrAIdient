@@ -62,14 +62,16 @@ class Normalization
     ///     - outs: The data to normalize.
     ///     - Ɣ: The weights to scale the normalization result.
     ///     - addUnitOffset: Whether to add unit offset or not.
+    ///     - eps: Value added to the mean square to avoid division by zero.
     /// - Returns: The data normalized.
     ///
     static func forwardΣGC(outs: [Double],
                            Ɣ: [Double],
-                           addUnitOffset: Bool) -> [Double]
+                           addUnitOffset: Bool,
+                           eps: Double) -> [Double]
     {
         let σ2 = vDSP.meanSquare(outs)
-        let xHat = vDSP.divide(outs, sqrt(σ2 + _Ɛ))
+        let xHat = vDSP.divide(outs, sqrt(σ2 + eps))
         var outsNew = vDSP.multiply(Ɣ, xHat)
         if addUnitOffset
         {
@@ -149,18 +151,20 @@ class Normalization
     ///     - outs: The data to normalize.
     ///     - Ɣ: The weights to scale the normalization result.
     ///     - addUnitOffset: Whether to add unit offset or not.
+    ///     - eps: Value added to the mean square to avoid division by zero.
     /// - Returns: (The data normalized,
     ///            The data normalized without taking into account the bias and the weight,
     ///            The deviation of the data).
     ///
     static func forwardΣ(outs: [Double],
                          Ɣ: [Double],
-                         addUnitOffset: Bool) -> (outsNew: [Double],
-                                                  xHat: [Double],
-                                                  σ2: Double)
+                         addUnitOffset: Bool,
+                         eps: Double) -> (outsNew: [Double],
+                                          xHat: [Double],
+                                          σ2: Double)
     {
         let σ2 = vDSP.meanSquare(outs)
-        let xHat = vDSP.divide(outs, sqrt(σ2 + _Ɛ))
+        let xHat = vDSP.divide(outs, sqrt(σ2 + eps))
         var outsNew = vDSP.multiply(Ɣ, xHat)
         if addUnitOffset
         {
@@ -276,16 +280,18 @@ class Normalization
     ///     - σ2: The deviation of the data.
     ///     - Ɣ: The weights that scaled the normalization result.
     ///     - addUnitOffset: Whether to add unit offset or not.
+    ///     - eps: Value added to the mean square to avoid division by zero.
     /// - Returns: The gradient taking into account the normalization.
     ///
     static func backwardΣ(delta: [Double],
                           xHat: [Double],
                           σ2: Double,
                           Ɣ: [Double],
-                          addUnitOffset: Bool) -> [Double]
+                          addUnitOffset: Bool,
+                          eps: Double) -> [Double]
     {
         let nbElems = delta.count
-        let factor = 1.0 / (Double(nbElems) * sqrt(σ2 + _Ɛ))
+        let factor = 1.0 / (Double(nbElems) * sqrt(σ2 + eps))
         
         let Ɣdelta: [Double]
         if addUnitOffset
