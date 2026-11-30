@@ -43,9 +43,9 @@ kernel void forwardRMSNormSeqHalf(
     constant uint & nbBatch,
     constant uint & sequence,
     constant uint & addUnitOffset,
+    constant float & eps,
     device half * tmps,
     device half * xHat,
-    constant float & eps,
     uint2 id [[ thread_position_in_grid ]])
 {
     uint depth = id[0];
@@ -167,8 +167,8 @@ kernel void backwardRMSNormSeqHalf(
     constant uint & nbBatch,
     constant uint & sequence,
     constant uint & addUnitOffset,
-    device half * delta,
     constant float & eps,
+    device half * delta,
     uint2 id [[ thread_position_in_grid ]])
 {
     uint depth = id[0];

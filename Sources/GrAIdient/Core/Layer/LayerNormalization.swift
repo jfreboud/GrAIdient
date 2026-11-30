@@ -2692,9 +2692,6 @@ class LayerNormalizationGPU: LayerWeightsNormalization
 /// A layer that applies layer normalization in the CPU execution context.
 public class RMSNormalization: LayerWeightsNormalization
 {
-    /// Slight modification to avoid "divide by 0" errors.
-    let _Ɛ: Double = 1e-5
-    
     ///
     /// Array of weights to scale the normalization result.
     /// Shape ~ (nbNeurons,).
@@ -3117,9 +3114,9 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pSequence, atIndex: 4)
         command.setBytes(pAddUnitOffset, atIndex: 5)
-        command.setBuffer(layer.outs.metal, atIndex: 6)
-        command.setBuffer(_xHat.metal, atIndex: 7)
-        command.setBytes(pEps, atIndex: 8)
+        command.setBytes(pEps, atIndex: 6)
+        command.setBuffer(layer.outs.metal, atIndex: 7)
+        command.setBuffer(_xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons,
@@ -3184,8 +3181,8 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pSequence, atIndex: 6)
         command.setBytes(pAddUnitOffset, atIndex: 7)
-        command.setBuffer(layer.delta.metal, atIndex: 8)
-        command.setBytes(pEps, atIndex: 9)
+        command.setBytes(pEps, atIndex: 8)
+        command.setBuffer(layer.delta.metal, atIndex: 9)
         
         command.dispatchThreads(
             width: _nbNeurons,

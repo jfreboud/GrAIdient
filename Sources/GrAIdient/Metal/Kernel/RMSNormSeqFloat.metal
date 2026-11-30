@@ -43,9 +43,9 @@ kernel void forwardRMSNormSeqFloat(
     constant uint & nbBatch,
     constant uint & sequence,
     constant uint & addUnitOffset,
+    constant float & eps,
     device float * tmps,
     device float * xHat,
-    constant float & eps,
     uint2 id [[ thread_position_in_grid ]])
 {
     uint depth = id[0];
@@ -167,8 +167,8 @@ kernel void backwardRMSNormSeqFloat(
     constant uint & nbBatch,
     constant uint & sequence,
     constant uint & addUnitOffset,
-    device float * delta,
     constant float & eps,
+    device float * delta,
     uint2 id [[ thread_position_in_grid ]])
 {
     uint depth = id[0];
