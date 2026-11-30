@@ -30,8 +30,10 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 
 - Swift, 4-space indent, Allman braces (opening brace on its own line).
 - Metal kernels come in Float/Half pairs and must be registered in `Metal/MetalConfig.swift`.
-- Float16 compute via `GrAI.Precision.float16`; GPU via `GrAI.Opti.GPU = true` after touching `MetalKernel.get`.
-- `RoPESeq` takes a **required** `theta` (no default): every call site, including model-specific ones in `LLMExample`, must state it explicitly.
+- Metal kernel parameters are ordered: input buffers, then constants (new ones last), then output buffers. Keep the `setBuffer`/`setBytes` indices in that order.
+- Float16 compute via `GrAI.Precision.float16`; GPU via `GrAI.Opti.GPU = true` after touching `MetalKernel.get`. In tests, set `GrAI.Opti.GPU = true` before `GrAI.Precision.float = true`: float precision with CPU optimization is a fatal error.
+- A new layer hyperparameter is a **required** `init` argument (no default), as `theta` in `RoPESeq` and `eps` in `RMSNormSeq`: every call site must state it. It is serialized, passed on by `copy` and `removeActivation`, and decoded with `decodeIfPresent`, falling back to the former value.
+- Hyperparameters in the LLM examples come from the model's own config (`params.json`, `config.json`), both in Swift and in the Python reference.
 - Where code goes: a generic differentiable primitive belongs in this repo, with its gradient tests; interpretability logic belongs in GrAIl.
 - This is a fork: keep diffs vs. upstream reviewable and avoid gratuitous divergence.
 - `CHANGELOG.md` is maintained: under `[unreleased]`, one line per PR, newest first, made of the PR title verbatim followed by a link to the PR (`<title> [#N](https://github.com/jfreboud/GrAIdient/pull/N)\`; every line ends with `\` except the last).
