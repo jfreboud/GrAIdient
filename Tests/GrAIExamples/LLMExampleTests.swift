@@ -96,6 +96,7 @@ final class LLMExampleTests: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: false,
+                eps: 1e-5,
                 params: params
             )
             keys.append("layers.\(i).attention_norm.weight")
@@ -175,6 +176,7 @@ final class LLMExampleTests: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: false,
+                eps: 1e-5,
                 params: params
             )
             keys.append("layers.\(i).ffn_norm.weight")
@@ -215,6 +217,7 @@ final class LLMExampleTests: XCTestCase
             layerPrev: layer,
             activation: nil,
             addUnitOffset: false,
+            eps: 1e-5,
             params: params
         )
         keys.append("norm.weight")

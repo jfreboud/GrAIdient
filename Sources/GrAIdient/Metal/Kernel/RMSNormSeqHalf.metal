@@ -45,10 +45,9 @@ kernel void forwardRMSNormSeqHalf(
     constant uint & addUnitOffset,
     device half * tmps,
     device half * xHat,
+    constant float & eps,
     uint2 id [[ thread_position_in_grid ]])
 {
-    float Ɛ = 1e-5;
-    
     uint depth = id[0];
     uint elem = id[1] / sequence;
     uint seq = id[1] % sequence;
@@ -61,7 +60,7 @@ kernel void forwardRMSNormSeqHalf(
     uint offset = depth + nbNeurons * seq + sequence * nbNeurons * elem;
     
     float tmp1 = tmps[offset];
-    float tmp2 = sqrt(σ2[seq + sequence * elem] + Ɛ);
+    float tmp2 = sqrt(σ2[seq + sequence * elem] + eps);
     float xhat = tmp1 / tmp2;
     
     xHat[offset] = xhat;
@@ -169,10 +168,9 @@ kernel void backwardRMSNormSeqHalf(
     constant uint & sequence,
     constant uint & addUnitOffset,
     device half * delta,
+    constant float & eps,
     uint2 id [[ thread_position_in_grid ]])
 {
-    float Ɛ = 1e-5;
-    
     uint depth = id[0];
     uint elem = id[1] / sequence;
     uint seq = id[1] % sequence;
@@ -186,7 +184,7 @@ kernel void backwardRMSNormSeqHalf(
     uint offset = depth + nbNeurons * seq + sequence * nbNeurons * elem;
     
     float mult =
-        1.0 / ((float)nbElems * sqrt(σ2[seq + sequence * elem] + Ɛ));
+        1.0 / ((float)nbElems * sqrt(σ2[seq + sequence * elem] + eps));
     
     float dxHat;
     if (addUnitOffset)

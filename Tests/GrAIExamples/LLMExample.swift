@@ -66,6 +66,7 @@ final class LLMExample: XCTestCase
     ///     - nbHeadsKV: Number of heads (groups) of neurons for keys and values.
     ///     - vocabularySize: Vocabulary size.
     ///     - addUnitOffset: Whether to add unit offset or not in RMSNorm.
+    ///     - normEps: Epsilon of the RMSNorm layers.
     ///     - hiddentActivation: Activation function.
     ///     - theta: Base used to compute the RoPE rotation angles.
     /// - Returns: (The model built, The list of PyTorch keys for each layer that contains weights).
@@ -80,6 +81,7 @@ final class LLMExample: XCTestCase
         nbHeadsKV: Int,
         vocabularySize: Int,
         addUnitOffset: Bool,
+        normEps: Double,
         hiddenActivation: String,
         theta: Double) -> (Model, [String])
     {
@@ -102,6 +104,7 @@ final class LLMExample: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: normEps,
                 params: params
             )
             keys.append("layers.\(i).attention_norm.weight")
@@ -181,6 +184,7 @@ final class LLMExample: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: normEps,
                 params: params
             )
             keys.append("layers.\(i).ffn_norm.weight")
@@ -221,6 +225,7 @@ final class LLMExample: XCTestCase
             layerPrev: layer,
             activation: nil,
             addUnitOffset: addUnitOffset,
+            eps: normEps,
             params: params
         )
         keys.append("norm.weight")
@@ -254,6 +259,7 @@ final class LLMExample: XCTestCase
     ///     - nbHeadsKV: Number of heads (groups) of neurons for keys and values.
     ///     - vocabularySize: Vocabulary size.
     ///     - addUnitOffset: Whether to add unit offset or not in RMSNorm.
+    ///     - normEps: Epsilon of the RMSNorm layers.
     ///     - hiddentActivation: Activation function.
     /// - Returns: (The model built, The list of PyTorch keys for each layer that contains weights).
     ///
@@ -267,6 +273,7 @@ final class LLMExample: XCTestCase
         nbHeadsKV: Int,
         vocabularySize: Int,
         addUnitOffset: Bool,
+        normEps: Double,
         hiddenActivation: String) -> (Model, [String])
     {
         let context = ModelContext(name: "LLM", curID: 0)
@@ -297,6 +304,7 @@ final class LLMExample: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: normEps,
                 params: params
             )
             keys.append("layers.\(i).input_layernorm.weight")
@@ -372,6 +380,7 @@ final class LLMExample: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: normEps,
                 params: params
             )
             keys.append("layers.\(i).post_attention_layernorm.weight")
@@ -384,6 +393,7 @@ final class LLMExample: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: normEps,
                 params: params
             )
             keys.append("layers.\(i).pre_feedforward_layernorm.weight")
@@ -421,6 +431,7 @@ final class LLMExample: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: normEps,
                 params: params
             )
             keys.append("layers.\(i).post_feedforward_layernorm.weight")
@@ -432,6 +443,7 @@ final class LLMExample: XCTestCase
             layerPrev: layer,
             activation: nil,
             addUnitOffset: addUnitOffset,
+            eps: normEps,
             params: params
         )
         keys.append("norm.weight")
@@ -865,6 +877,7 @@ final class LLMExample: XCTestCase
             nbHeadsKV: nbHeadsKV,
             vocabularySize: vocabularySize,
             addUnitOffset: false,
+            normEps: 1e-5,
             hiddenActivation: SiLU.str,
             theta: 1000000.0
         )
@@ -937,6 +950,7 @@ final class LLMExample: XCTestCase
             nbHeadsKV: nbHeadsKV,
             vocabularySize: vocabularySize,
             addUnitOffset: false,
+            normEps: 1e-6,
             hiddenActivation: SiLU.str,
             theta: 10000.0
         )
@@ -1010,6 +1024,7 @@ final class LLMExample: XCTestCase
             nbHeadsKV: nbHeadsKV,
             vocabularySize: vocabularySize,
             addUnitOffset: false,
+            normEps: 1e-5,
             hiddenActivation: SiLU.str,
             theta: 500000.0
         )
@@ -1082,6 +1097,7 @@ final class LLMExample: XCTestCase
             nbHeadsKV: nbHeadsKV,
             vocabularySize: vocabularySize,
             addUnitOffset: true,
+            normEps: 1e-6,
             hiddenActivation: GELUApprox.str
         )
         

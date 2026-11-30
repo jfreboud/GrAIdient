@@ -57,6 +57,7 @@ class NLPGradTests: EmbeddingSeqMSE1DCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: false,
+                eps: 1e-5,
                 params: params
             )
             
@@ -65,6 +66,16 @@ class NLPGradTests: EmbeddingSeqMSE1DCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: true,
+                eps: 1e-5,
+                params: params
+            )
+            
+        case "RMSNormEps":
+            layer = RMSNormSeq(
+                layerPrev: layer,
+                activation: nil,
+                addUnitOffset: false,
+                eps: 0.5,
                 params: params
             )
             
@@ -254,6 +265,19 @@ class NLPGradTests: EmbeddingSeqMSE1DCase
         run(trainer)
     }
     
+    func testRMSNormEpsCPU() throws
+    {
+        GrAI.Opti.CPU = true
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
+    func testRMSNormEpsGPU() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
     func testRoPECPU() throws
     {
         GrAI.Opti.CPU = true
@@ -373,6 +397,7 @@ class NLPFlowTests: EmbeddingSeqMSE1DCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: false,
+                eps: 1e-5,
                 params: params
             )
             
@@ -381,6 +406,16 @@ class NLPFlowTests: EmbeddingSeqMSE1DCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: true,
+                eps: 1e-5,
+                params: params
+            )
+            
+        case "RMSNormEps":
+            layer = RMSNormSeq(
+                layerPrev: layer,
+                activation: nil,
+                addUnitOffset: false,
+                eps: 0.5,
                 params: params
             )
             
@@ -549,6 +584,12 @@ class NLPFlowTests: EmbeddingSeqMSE1DCase
         run(trainer)
     }
     
+    func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
     func testRoPE() throws
     {
         let trainer = _buildTrainer("RoPE")
@@ -628,6 +669,12 @@ class NLPFlowPrecisionTests: NLPFlowTests
     override func testRMSNorm2() throws
     {
         let trainer = _buildTrainer("RMSNorm2")
+        run(trainer, diffThreshold: 0.002)
+    }
+    
+    override func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
         run(trainer, diffThreshold: 0.002)
     }
     
@@ -931,6 +978,12 @@ class NLPFlowResetTests: NLPFlowTests
         run(trainer)
     }
     
+    override func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
     override func testRoPE() throws
     {
         let trainer = _buildTrainer("RoPE")
@@ -1021,6 +1074,12 @@ class NLPFlowReverseTests: NLPFlowTests
         run(trainer)
     }
     
+    override func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
     override func testRoPE() throws
     {
         let trainer = _buildTrainer("RoPE")
@@ -1098,6 +1157,7 @@ class NLPFlowAccumulateTests: EmbeddingSeqMSE1DCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: false,
+                eps: 1e-5,
                 params: params
             )
             
@@ -1106,6 +1166,16 @@ class NLPFlowAccumulateTests: EmbeddingSeqMSE1DCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: true,
+                eps: 1e-5,
+                params: params
+            )
+            
+        case "RMSNormEps":
+            layer = RMSNormSeq(
+                layerPrev: layer,
+                activation: nil,
+                addUnitOffset: false,
+                eps: 0.5,
                 params: params
             )
             
@@ -1145,6 +1215,12 @@ class NLPFlowAccumulateTests: EmbeddingSeqMSE1DCase
     func testRMSNorm2() throws
     {
         let trainer = _buildTrainer("RMSNorm2")
+        run(trainer)
+    }
+    
+    func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
         run(trainer)
     }
 }
@@ -1191,6 +1267,12 @@ class NLPInferenceTests: NLPFlowTests
     override func testRMSNorm2() throws
     {
         let trainer = _buildTrainer("RMSNorm2")
+        run(trainer)
+    }
+    
+    override func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
         run(trainer)
     }
     
@@ -1277,6 +1359,12 @@ class NLPLoadTests: NLPFlowTests
         run(trainer)
     }
     
+    override func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
     override func testRoPE() throws
     {
         let trainer = _buildTrainer("RoPE")
@@ -1360,6 +1448,12 @@ class NLPTransformTests: NLPFlowTests
         run(trainer)
     }
     
+    override func testRMSNormEps() throws
+    {
+        let trainer = _buildTrainer("RMSNormEps")
+        run(trainer)
+    }
+    
     override func testRoPE() throws
     {
         let trainer = _buildTrainer("RoPE")
@@ -1396,6 +1490,134 @@ class NLPTransformTests: NLPFlowTests
     {
         let trainer = _buildTrainer("ValueCausal2")
         run(trainer)
+    }
+}
+
+// Test that RMSNorm computes x / sqrt(mean(x^2) + eps).
+class NLPRMSNormTests: XCTestCase
+{
+    /// Length of the data sequence.
+    let sequence = 3
+    /// Number of neurons.
+    let nbNeurons = 4
+    /// Vocabulary size.
+    let vocabularySize = 5
+    
+    /// Initialize test.
+    override func setUp()
+    {
+        _ = MetalKernel.get
+        
+        GrAI.Loop.gradientChecking = false
+        GrAI.Opti.GPU = true
+        GrAI.Precision.float = true
+    }
+    
+    ///
+    /// Build a model made of an embedding followed by RMSNorm.
+    ///
+    /// - Parameter eps: Epsilon of the RMSNorm layer.
+    /// - Returns: The model built.
+    ///
+    private func _buildModel(eps: Double) -> Model
+    {
+        let context = ModelContext(name: "RMSNorm", curID: 0)
+        let params = GrAI.Model.Params(context: context)
+        
+        let embedding = EmbeddingSeq(
+            sequence: sequence,
+            vocabularySize: vocabularySize,
+            nbNeurons: nbNeurons, params: params
+        )
+        // Small values so that `eps` weighs in the normalization.
+        embedding.weightsCPU = (0..<vocabularySize * nbNeurons).map
+        {
+            0.001 * Float($0 % 7 + 1)
+        }
+        
+        _ = RMSNormSeq(
+            layerPrev: embedding,
+            activation: nil,
+            addUnitOffset: false,
+            eps: eps,
+            params: params
+        )
+        
+        return Model(model: context.model, modelsPrev: [])
+    }
+    
+    ///
+    /// Run the forward pass and compare the outputs with the reference.
+    ///
+    /// - Parameters:
+    ///     - model: Model to run.
+    ///     - eps: Epsilon used to compute the reference.
+    ///
+    private func _checkForward(model: Model, eps: Double) throws
+    {
+        model.initKernel(phase: .Inference)
+        model.updateKernel(batchSize: 1)
+        
+        let firstLayer = model.layers.first as! EmbeddingSeq
+        let lastLayer = model.layers.last as! LayerSeq
+        let data = [[Int](0..<sequence)]
+        if GrAI.Opti.CPU
+        {
+            try firstLayer.setDataCPU(data, batchSize: 1, sequence: sequence)
+        }
+        else
+        {
+            try firstLayer.setDataGPU(data, batchSize: 1, sequence: sequence)
+        }
+        try model.forward()
+        
+        let ins: [Double] = GrAI.Opti.CPU ?
+            firstLayer.getOutsCPU() : firstLayer.getOutsGPU()
+        let outs: [Double] = GrAI.Opti.CPU ?
+            lastLayer.getOutsCPU() : lastLayer.getOutsGPU()
+        XCTAssertEqual(outs.count, sequence * nbNeurons)
+        
+        for seq in 0..<sequence
+        {
+            let x = ins[nbNeurons * seq..<nbNeurons * (seq+1)]
+            let meanSquare = x.map { $0 * $0 }.reduce(0, +) / Double(nbNeurons)
+            for (depth, value) in x.enumerated()
+            {
+                let ref = value / sqrt(meanSquare + eps)
+                XCTAssertNotEqual(ref, 0.0)
+                XCTAssertEqual(
+                    outs[nbNeurons * seq + depth], ref,
+                    accuracy: 0.001 * abs(ref)
+                )
+            }
+        }
+    }
+    
+    func testForwardCPU() throws
+    {
+        GrAI.Opti.CPU = true
+        for eps in [1e-5, 1e-6]
+        {
+            try _checkForward(model: _buildModel(eps: eps), eps: eps)
+        }
+    }
+    
+    func testForwardGPU() throws
+    {
+        for eps in [1e-5, 1e-6]
+        {
+            try _checkForward(model: _buildModel(eps: eps), eps: eps)
+        }
+    }
+    
+    func testSerialization() throws
+    {
+        let data = try PropertyListEncoder().encode(_buildModel(eps: 1e-6))
+        let base = try PropertyListDecoder().decode(
+            BaseModel.self, from: data
+        )
+        let model = Model(model: base, modelsPrev: [])
+        try _checkForward(model: model, eps: 1e-6)
     }
 }
 
@@ -1485,6 +1707,7 @@ class NLPGenerateTests: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: 1e-5,
                 params: params
             )
             
@@ -1559,6 +1782,7 @@ class NLPGenerateTests: XCTestCase
                 layerPrev: layer,
                 activation: nil,
                 addUnitOffset: addUnitOffset,
+                eps: 1e-5,
                 params: params
             )
             
@@ -1595,6 +1819,7 @@ class NLPGenerateTests: XCTestCase
             layerPrev: layer,
             activation: nil,
             addUnitOffset: addUnitOffset,
+            eps: 1e-5,
             params: params
         )
         
