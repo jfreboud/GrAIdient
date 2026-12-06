@@ -63,6 +63,7 @@ let LAYER_REGISTRY: [String: Codable.Type] = buildRegistry(
     FullyConnectedSeq.self,
     Input1D.self,
     Input2D.self,
+    InputSeq.self,
     IRDFT2RGB.self,
     InstanceNorm2D.self,
     LayerCAM2D.self,
