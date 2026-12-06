@@ -168,6 +168,24 @@ class InputSeqFlowTests: InputSeqMSE1DCase
         }
     }
 
+    ///
+    /// The biases gradients must not depend on the divisibility
+    /// by 4 of the input size, only on the one of the output size.
+    ///
+    func testFlowBiasesOutputNotMultipleOf4() throws
+    {
+        nbNeurons = 4
+        nbNeuronsOut = 6
+        run(_buildTrainer())
+    }
+
+    func testFlowBiasesInputNotMultipleOf4() throws
+    {
+        nbNeurons = 6
+        nbNeuronsOut = 8
+        run(_buildTrainer())
+    }
+
     func testDataSize() throws
     {
         let context = ModelContext(name: "InputSeq", curID: 0)

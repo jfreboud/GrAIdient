@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+🐛 fix(layer_seq): FullyConnectedSeq biases gradient on GPU when output size is not a multiple of 4 [#5](https://github.com/jfreboud/GrAIdient/pull/5)\
 ✨ feat(layer_seq): add InputSeq, a float input layer [#4](https://github.com/jfreboud/GrAIdient/pull/4)\
 📚 docs: add layer and kernel conventions to CLAUDE.md [#3](https://github.com/jfreboud/GrAIdient/pull/3)\
 ✨ feat(layer_seq)!: make RMSNorm epsilon configurable, fix Llama 2 [#2](https://github.com/jfreboud/GrAIdient/pull/2)\

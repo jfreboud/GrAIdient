@@ -1054,8 +1054,9 @@ public class FullyConnectedSeq: ActivationSeq,
                 
                 if _updateBiases
                 {
-                    let kernel = layerPrev.nbNeurons % 4 == 0 ?
+                    let kernel = nbNeurons % 4 == 0 ?
                         "flPatchBatch4DerBiases" : "flPatchBatchDerBiases"
+                    let coeff = nbNeurons % 4 == 0 ? 4 : 1
                     command = MetalKernel.get.createCommand(
                         kernel, deviceID: deviceID
                     )

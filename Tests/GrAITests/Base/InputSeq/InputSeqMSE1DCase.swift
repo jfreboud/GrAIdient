@@ -21,6 +21,8 @@ class InputSeqMSE1DCase: XCTestCase, InputSeqCase, IOCase
     var sequence: Int = -1
     /// Number of neurons of the input.
     var nbNeurons: Int = -1
+    /// Number of neurons of the FullyConnectedSeq output.
+    var nbNeuronsOut: Int = -1
     /// Optimizer parameters.
     var optimizerParams = GrAI.Optimizer.Params()
 
@@ -30,6 +32,7 @@ class InputSeqMSE1DCase: XCTestCase, InputSeqCase, IOCase
         batchSize = 5
         sequence = 5
         nbNeurons = 4
+        nbNeuronsOut = 8
         _ = MetalKernel.get
 
         GrAI.Opti.GPU = true
@@ -62,7 +65,7 @@ class InputSeqMSE1DCase: XCTestCase, InputSeqCase, IOCase
         )
         layer = FullyConnectedSeq(
             layerPrev: layer,
-            nbNeurons: 8,
+            nbNeurons: nbNeuronsOut,
             activation: nil,
             biases: true,
             params: params
