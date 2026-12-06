@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+✨ feat(layer_seq): add InputSeq, a float input layer [#4](https://github.com/jfreboud/GrAIdient/pull/4)\
 📚 docs: add layer and kernel conventions to CLAUDE.md [#3](https://github.com/jfreboud/GrAIdient/pull/3)\
 ✨ feat(layer_seq)!: make RMSNorm epsilon configurable, fix Llama 2 [#2](https://github.com/jfreboud/GrAIdient/pull/2)\
 ✨ feat(layer_seq)!: make RoPE theta configurable, fix Llama 3 & Mistral [#1](https://github.com/jfreboud/GrAIdient/pull/1)
