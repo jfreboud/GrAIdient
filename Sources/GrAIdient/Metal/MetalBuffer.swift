@@ -429,8 +429,14 @@ public class MetalSharedBuffer<T>: MetalBuffer<T>
     ///
     /// This is necessary as memory was initialized with a specific method.
     ///
+    /// Once the GPU resource exists, it owns the memory: pending commands retain it
+    /// and may still write into the memory after this object is released.
+    ///
     deinit {
-        free(memory)
+        if _metal == nil
+        {
+            free(memory)
+        }
     }
     
     ///

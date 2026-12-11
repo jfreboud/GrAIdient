@@ -734,6 +734,9 @@ private class MetalDevice
     ///
     /// Create a buffer on a GPU device that is also accessible on the CPU.
     ///
+    /// The GPU buffer takes ownership of the memory and frees it when it is
+    /// deallocated, that is to say after the last command using it has completed.
+    ///
     /// - Parameter metalBuffer: Object responsible for maintaining the buffer on the GPU.
     /// - Returns: The GPU buffer.
     ///
@@ -742,7 +745,8 @@ private class MetalDevice
         return _device.makeBuffer(
             bytesNoCopy: metalBuffer.memory,
             length: metalBuffer.allocationSize,
-            options: MTLResourceOptions.storageModeManaged
+            options: MTLResourceOptions.storageModeManaged,
+            deallocator: { memory, _ in free(memory) }
         )!
     }
     
