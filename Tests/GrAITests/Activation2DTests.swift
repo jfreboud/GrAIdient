@@ -555,6 +555,33 @@ class Activation2DInferenceTests: Input2DMSE1DCase
         head = MSE1D(layerPrev: head, params: params)
     }
     
+    /// The moving statistics of batch normalization used during inference must
+    /// be the same in the CPU and GPU execution contexts.
+    func testBNStats() throws
+    {
+        let trainer = _buildTrainer(
+            model: "Convolution", activation: nil, bn: true
+        )
+        try trainer.run(setData: setData, setLoss: setLoss) { (Double) in }
+        
+        let statsCPU = trainer.modelCPU.layers.compactMap {
+            ($0 as? Convolution2D)?.statsCPU
+        }.flatMap { $0 }
+        let statsGPU = trainer.modelGPU.layers.compactMap {
+            ($0 as? Convolution2D)?.statsGPU
+        }.flatMap { $0 }
+        
+        // Mean and variance for each of the 5 channels.
+        XCTAssertEqual(statsCPU.count, 10)
+        XCTAssertEqual(statsGPU.count, statsCPU.count)
+        for (statCPU, statGPU) in zip(statsCPU, statsGPU)
+        {
+            XCTAssertEqual(
+                statCPU, statGPU, accuracy: 0.001 * abs(statCPU) + 1e-6
+            )
+        }
+    }
+    
     func testConvNoActivationNoBN() throws
     {
         let trainer = _buildTrainer(
@@ -565,7 +592,6 @@ class Activation2DInferenceTests: Input2DMSE1DCase
     
     func testConvNoActivationBN() throws
     {
-        throw XCTSkip("Skipping this test because of precision issue.")
         let trainer = _buildTrainer(
             model: "Convolution", activation: nil, bn: true
         )
@@ -582,7 +608,6 @@ class Activation2DInferenceTests: Input2DMSE1DCase
     
     func testConvReLUBN() throws
     {
-        throw XCTSkip("Skipping this test because of precision issue.")
         let trainer = _buildTrainer(
             model: "Convolution", activation: ReLU.str, bn: true
         )
@@ -599,7 +624,6 @@ class Activation2DInferenceTests: Input2DMSE1DCase
     
     func testConvLeakyReLUBN() throws
     {
-        throw XCTSkip("Skipping this test because of precision issue.")
         let trainer = _buildTrainer(
             model: "Convolution", activation: LeakyReLU.str, bn: true
         )
@@ -648,7 +672,6 @@ class Activation2DInferenceTests: Input2DMSE1DCase
     
     func testConvSiLUBN() throws
     {
-        throw XCTSkip("Skipping this test because of precision issue.")
         let trainer = _buildTrainer(
             model: "Convolution", activation: SiLU.str, bn: true
         )
@@ -771,6 +794,37 @@ class Activation2DFlowPrecisionTests: Activation2DInferenceTests
             )
         }
         return trainer
+    }
+    
+    /// The moving statistics of batch normalization must be close in the
+    /// Float and Float16 precisions.
+    override func testBNStats() throws
+    {
+        let trainer = _buildTrainer(
+            model: "Convolution", activation: nil, bn: true
+        )
+        try trainer.run(setData: setData, setLoss: setLoss) { (Double) in }
+        
+        // GPU buffers are read according to the current precision.
+        GrAI.Precision.float = true
+        let statsFloat = trainer.modelFloat.layers.compactMap {
+            ($0 as? Convolution2D)?.statsGPU
+        }.flatMap { $0 }
+        GrAI.Precision.float16 = true
+        let statsFloat16 = trainer.modelFloat16.layers.compactMap {
+            ($0 as? Convolution2D)?.statsGPU
+        }.flatMap { $0 }
+        
+        // Mean and variance for each of the 5 channels.
+        XCTAssertEqual(statsFloat.count, 10)
+        XCTAssertEqual(statsFloat16.count, statsFloat.count)
+        for (statFloat, statFloat16) in zip(statsFloat, statsFloat16)
+        {
+            XCTAssertEqual(
+                statFloat, statFloat16,
+                accuracy: 0.05 * (abs(statFloat) + 1e-3)
+            )
+        }
     }
     
     override func testConvNoActivationNoBN() throws

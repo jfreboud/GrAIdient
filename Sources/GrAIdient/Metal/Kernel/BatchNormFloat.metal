@@ -57,7 +57,7 @@ kernel void computeBNConvμFloat(
     }
     μ[depth] = sum / nbElems;
     
-    if (pFirstCall)
+    if (firstCall)
     {
         Eμ[depth] = μ[depth];
     }
