@@ -7566,7 +7566,7 @@ class VQGrad2DTests: XCTestCase
             
             try! mainCPU.forward()
             try! lastLayerCPU.lossDerivativeCPU(
-                [[Double]](repeating: [0.0], count: batchSize),
+                [[Double]](repeating: [1.0], count: batchSize),
                 batchSize: batchSize,
                 nbNeurons: 1
             )
@@ -7586,7 +7586,7 @@ class VQGrad2DTests: XCTestCase
             
             try! mainGPU.forward()
             try! lastLayerGPU.lossDerivativeGPU(
-                [[Double]](repeating: [0.0], count: batchSize),
+                [[Double]](repeating: [1.0], count: batchSize),
                 batchSize: batchSize,
                 nbNeurons: 1
             )
@@ -7598,8 +7598,11 @@ class VQGrad2DTests: XCTestCase
             let lossGPU: Double = try! gradLayerGPU.getLossGPU()
             try! secondGPU.update()
             
-            let diff = (lossGPU - lossCPU) * (lossGPU - lossCPU) /
-                       (lossCPU * lossCPU + lossGPU * lossGPU)
+            // Both losses are 0 when the CAM is null (keepPositive with
+            // negative gradients): the relative diff is then 0 / 0.
+            let diff = lossCPU == 0.0 && lossGPU == 0.0 ? 0.0 :
+                (lossGPU - lossCPU) * (lossGPU - lossCPU) /
+                (lossCPU * lossCPU + lossGPU * lossGPU)
             print(diff)
             XCTAssert(diff < 0.005)
             
