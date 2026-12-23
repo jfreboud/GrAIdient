@@ -3598,7 +3598,6 @@ class Layer2DInferenceTests: Layer2DFlowTests
     
     override func testConvolution1BN() throws
     {
-        throw XCTSkip("Skipping this test because of precision issue.")
         let trainer = _buildTrainer(model: "Convolution1", bn: true)
         run(trainer, nbRetry: 5, diffThreshold: 0.01)
     }
@@ -3664,7 +3663,6 @@ class Layer2DInferenceTests: Layer2DFlowTests
     
     override func testBN() throws
     {
-        throw XCTSkip("Skipping this test because of precision issue.")
         let trainer = _buildTrainer(model: "BN", bn: false)
         run(trainer, nbRetry: 5, diffThreshold: 0.01)
     }
