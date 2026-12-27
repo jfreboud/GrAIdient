@@ -223,17 +223,13 @@ public class AdaptiveAvgPool2D: Layer2D
         let params = GrAI.Model.Params(context: context)
         params.context.curID = id
             
-        let newLayer = AdaptiveAvgPool2D(
+        // Nothing to share: this layer has no weights, and each layer owns
+        // its neurons and computation buffers.
+        return AdaptiveAvgPool2D(
             layerPrev: layerPrev,
             size: height,
             params: params
         )
-        if inPlace
-        {
-            newLayer.neurons = neurons
-            newLayer._nbElems = _nbElems
-        }
-        return newLayer
     }
     
     private func _startIndex(index: Int, smallSize: Int, bigSize: Int) -> Int
