@@ -260,6 +260,42 @@ public class LayerWeightsStatsNormalization: LayerWeightsNormalization
     }
 }
 
+///
+/// Computation buffers of a normalization in the CPU execution context.
+///
+/// A layer copied in place shares its normalization (weights and statistics)
+/// but not these buffers: each layer owns them, as their size and content depend
+/// on its own data.
+///
+final class NormalizationBuffers
+{
+    /// List of deviations of data.
+    var σ2 = [Double]()
+    /// The list of data normalized without taking into account the biases and the weights.
+    var xHat = [[Double]]()
+}
+
+///
+/// Computation buffers of a normalization in the GPU execution context.
+///
+/// A layer copied in place shares its normalization (weights and statistics)
+/// but not these buffers: each layer owns them, as their size and content depend
+/// on its own data.
+///
+final class NormalizationBuffersGPU
+{
+    /// Buffer of averages of data.
+    var μ: FloatBuffer! = nil
+    /// Buffer of deviations of data.
+    var σ2: FloatBuffer! = nil
+    /// Buffer of data normalized without taking into account the biases and the weights.
+    var xHat: FloatBuffer! = nil
+    /// Buffer used to compute backward pass.
+    var sum1: FloatBuffer! = nil
+    /// Buffer used to compute backward pass.
+    var sum2: FloatBuffer! = nil
+}
+
 /// A layer that applies batch normalization in the CPU execution context.
 public class BatchNormalization: LayerWeightsStatsNormalization
 {
@@ -278,12 +314,6 @@ public class BatchNormalization: LayerWeightsStatsNormalization
     var _β: WeightArrays! = nil
     
     ///
-    /// List of deviations of data for the different independent batch normalization units.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _σ2 = [Double]()
-    
-    ///
     /// List of global averages of data for the different independent batch normalization units.
     /// Shape ~ (nbNeurons,).
     ///
@@ -293,12 +323,6 @@ public class BatchNormalization: LayerWeightsStatsNormalization
     /// Shape ~ (nbNeurons,).
     ///
     var _Eσ2 = [Double]()
-    
-    ///
-    /// The list of data normalized without taking into account the biases and the weights.
-    /// Shape ~ (nbNeurons, (batch x height x width)).
-    ///
-    var _xHat = [[Double]]()
     
     /// Weights in the CPU execution context.
     override var weights: [Float]
@@ -390,9 +414,6 @@ public class BatchNormalization: LayerWeightsStatsNormalization
     func initKernel()
     {
         initStats()
-        
-        _σ2 = [Double](repeating: 0.0, count: _nbNeurons)
-        _xHat = [[Double]](repeating: [], count: _nbNeurons)
     }
     
     ///
@@ -522,10 +543,22 @@ public class BatchNormalization: LayerWeightsStatsNormalization
         
         if layer.phase != nil && layer.phase! == .Training
         {
+            if layer._normBuffers.σ2.count == 0
+            {
+                layer._normBuffers.σ2 = [Double](
+                    repeating: 0.0, count: _nbNeurons
+                )
+                layer._normBuffers.xHat = [[Double]](
+                    repeating: [], count: _nbNeurons
+                )
+            }
+            
             _Eμ.withUnsafeMutableBufferPointer { EμPointer in
             _Eσ2.withUnsafeMutableBufferPointer { Eσ2Pointer in
-            _xHat.withUnsafeMutableBufferPointer { xHatPointer in
-            _σ2.withUnsafeMutableBufferPointer { σ2Pointer in
+            layer._normBuffers.xHat.withUnsafeMutableBufferPointer {
+                xHatPointer in
+            layer._normBuffers.σ2.withUnsafeMutableBufferPointer {
+                σ2Pointer in
             Concurrency.slice(nbChannels)
             {
                 (depth: Int) in
@@ -590,8 +623,8 @@ public class BatchNormalization: LayerWeightsStatsNormalization
             {
                 let (delta, dβ, dƔ) = Normalization.backward(
                     delta: layer.getDelta(depth),
-                    xHat: _xHat[depth],
-                    σ2: _σ2[depth],
+                    xHat: layer._normBuffers.xHat[depth],
+                    σ2: layer._normBuffers.σ2[depth],
                     Ɣ: _Ɣ.w[depth]
                 )
                 layer.setDelta(depth: depth, delta: delta)
@@ -651,43 +684,16 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
     var _β: WeightBuffers! = nil
     
     ///
-    /// Buffer of averages of data for the different independent batch normalization units.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _μ: FloatBuffer! = nil
-    ///
     /// Buffer of global averages of data for the different independent batch normalization units.
     /// Shape ~ (nbNeurons,).
     ///
     var _Eμ: FloatBuffer! = nil
-    ///
-    /// Buffer of deviations of data for the different independent batch normalization units.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _σ2: FloatBuffer! = nil
     ///
     /// Buffer of global deviations of data for the different independent batch normalization units.
     /// Shape ~ (nbNeurons,).
     ///
     var _Eσ2: FloatBuffer! = nil
     
-    ///
-    /// Buffer of data normalized without taking into account the biases and the weights.
-    /// Shape ~ (batch, nbNeurons, height, width).
-    ///
-    var _xHat: FloatBuffer! = nil
-    
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _sum1: FloatBuffer! = nil
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _sum2: FloatBuffer! = nil
-   
     /// GPU device on which model is executed.
     var _deviceID = 0
     
@@ -752,12 +758,6 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
     ///
     func resetKernel()
     {
-        _μ = nil
-        _σ2 = nil
-        _xHat = nil
-        _sum1 = nil
-        _sum2 = nil
-        
         _Ɣ?.reset()
         _β?.reset()
     }
@@ -862,9 +862,11 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         let pFirstCall: [UInt32] = _nbElems == 0 ? [1] : [0]
         
-        if _μ == nil
+        if layer._normBuffersGPU.μ == nil
         {
-            _μ = FloatBuffer(nbElems: _nbNeurons, deviceID: _deviceID)
+            layer._normBuffersGPU.μ = FloatBuffer(
+                nbElems: _nbNeurons, deviceID: _deviceID
+            )
         }
         
         let command = MetalKernel.get.createCommand(
@@ -875,7 +877,7 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         command.setBytes(pNbBatch, atIndex: 2)
         command.setBytes(pDimensions, atIndex: 3)
         command.setBytes(pFirstCall, atIndex: 4)
-        command.setBuffer(_μ.metal, atIndex: 5)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 5)
         command.setBuffer(_Eμ.metal, atIndex: 6)
         
         command.dispatchThreads(_nbNeurons)
@@ -895,21 +897,23 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         let pFirstCall: [UInt32] = _nbElems == 0 ? [1] : [0]
         
-        if _σ2 == nil
+        if layer._normBuffersGPU.σ2 == nil
         {
-            _σ2 = FloatBuffer(nbElems: _nbNeurons, deviceID: _deviceID)
+            layer._normBuffersGPU.σ2 = FloatBuffer(
+                nbElems: _nbNeurons, deviceID: _deviceID
+            )
         }
         
         let command = MetalKernel.get.createCommand(
             "computeBNConvσ2", deviceID: _deviceID
         )
         command.setBuffer(layer.outs.metal, atIndex: 0)
-        command.setBuffer(_μ.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 1)
         command.setBytes(pNbChannels, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pDimensions, atIndex: 4)
         command.setBytes(pFirstCall, atIndex: 5)
-        command.setBuffer(_σ2.metal, atIndex: 6)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 6)
         command.setBuffer(_Eσ2.metal, atIndex: 7)
         
         command.dispatchThreads(_nbNeurons)
@@ -930,9 +934,9 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _xHat == nil
+        if layer._normBuffersGPU.xHat == nil
         {
-            _xHat = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.xHat = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons * width * height,
                 deviceID: _deviceID
             )
@@ -943,13 +947,13 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         )
         command.setBuffer(_β.w.metal, atIndex: 0)
         command.setBuffer(_Ɣ.w.metal, atIndex: 1)
-        command.setBuffer(_μ.metal, atIndex: 2)
-        command.setBuffer(_σ2.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 2)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 3)
         command.setBytes(pNbChannels, atIndex: 4)
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pDimensions, atIndex: 6)
         command.setBuffer(layer.outs.metal, atIndex: 7)
-        command.setBuffer(_xHat.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons * width,
@@ -1021,24 +1025,28 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         let pAccumulate: [UInt32] = layer.accumulateDeltaWeights ? [1] : [0]
         
-        if _sum1 == nil
+        if layer._normBuffersGPU.sum1 == nil
         {
-            _sum1 = FloatBuffer(nbElems: _nbNeurons, deviceID: _deviceID)
-            _sum2 = FloatBuffer(nbElems: _nbNeurons, deviceID: _deviceID)
+            layer._normBuffersGPU.sum1 = FloatBuffer(
+                nbElems: _nbNeurons, deviceID: _deviceID
+            )
+            layer._normBuffersGPU.sum2 = FloatBuffer(
+                nbElems: _nbNeurons, deviceID: _deviceID
+            )
         }
         
         let command = MetalKernel.get.createCommand(
             "backwardWeightsBNConv", deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
         command.setBytes(pNbChannels, atIndex: 3)
         command.setBytes(pNbBatch, atIndex: 4)
         command.setBytes(pDimensions, atIndex: 5)
         command.setBytes(pAccumulate, atIndex: 6)
-        command.setBuffer(_sum1.metal, atIndex: 7)
-        command.setBuffer(_sum2.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 7)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 8)
         command.setBuffer(_Ɣ.g.metal, atIndex: 9)
         command.setBuffer(_β.g.metal, atIndex: 10)
         
@@ -1062,11 +1070,11 @@ class BatchNormalizationGPU: LayerWeightsStatsNormalization
         let command = MetalKernel.get.createCommand(
             "backwardBNConvTraining", deviceID: _deviceID
         )
-        command.setBuffer(_σ2.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 0)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
-        command.setBuffer(_sum1.metal, atIndex: 3)
-        command.setBuffer(_sum2.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 4)
         command.setBytes(pNbChannels, atIndex: 5)
         command.setBytes(pNbBatch, atIndex: 6)
         command.setBytes(pDimensions, atIndex: 7)
@@ -1133,18 +1141,6 @@ public class InstanceNormalization: LayerWeightsNormalization
     ///
     var _β: WeightArrays! = nil
     
-    ///
-    /// List of deviations of data for the different independent batch normalization units.
-    /// Shape ~ ((batch x nbNeurons),).
-    ///
-    var _σ2 = [Double]()
-    
-    ///
-    /// The list of data normalized without taking into account the biases and the weights.
-    /// Shape ~ ((batch x nbNeurons), (height x width)).
-    ///
-    var _xHat = [[Double]]()
-    
     /// Weights in the CPU execution context.
     override var weights: [Float]
     {
@@ -1191,8 +1187,6 @@ public class InstanceNormalization: LayerWeightsNormalization
     ///
     func resetKernel()
     {
-        _σ2 = []
-        _xHat = []
         
         _Ɣ?.reset()
         _β?.reset()
@@ -1317,20 +1311,20 @@ public class InstanceNormalization: LayerWeightsNormalization
     /// Apply the forward pass in the CPU execution context.
     func forward(_ layer: InstanceNorm2D)
     {
-        if _σ2.count == 0
+        if layer._normBuffers.σ2.count == 0
         {
-            _σ2 = [Double](
+            layer._normBuffers.σ2 = [Double](
                 repeating: 0.0, count: _nbNeurons * layer.batchSize
             )
-            _xHat = [[Double]](
+            layer._normBuffers.xHat = [[Double]](
                 repeating: [], count: _nbNeurons * layer.batchSize
             )
         }
         
         let nbChannels = layer.nbChannels
         
-        _xHat.withUnsafeMutableBufferPointer { xHatPointer in
-        _σ2.withUnsafeMutableBufferPointer { σ2Pointer in
+        layer._normBuffers.xHat.withUnsafeMutableBufferPointer { xHatPointer in
+        layer._normBuffers.σ2.withUnsafeMutableBufferPointer { σ2Pointer in
         Concurrency.slice(nbChannels)
         {
             (depth: Int) in
@@ -1353,20 +1347,20 @@ public class InstanceNormalization: LayerWeightsNormalization
     /// Apply the forward pass in the CPU execution context.
     func forward(_ layer: AdaIN)
     {
-        if _σ2.count == 0
+        if layer._normBuffers.σ2.count == 0
         {
-            _σ2 = [Double](
+            layer._normBuffers.σ2 = [Double](
                 repeating: 0.0, count: _nbNeurons * layer.batchSize
             )
-            _xHat = [[Double]](
+            layer._normBuffers.xHat = [[Double]](
                 repeating: [], count: _nbNeurons * layer.batchSize
             )
         }
         
         let nbChannels = layer.nbChannels
         
-        _xHat.withUnsafeMutableBufferPointer { xHatPointer in
-        _σ2.withUnsafeMutableBufferPointer { σ2Pointer in
+        layer._normBuffers.xHat.withUnsafeMutableBufferPointer { xHatPointer in
+        layer._normBuffers.σ2.withUnsafeMutableBufferPointer { σ2Pointer in
         Concurrency.slice(nbChannels)
         {
             (depth: Int) in
@@ -1405,8 +1399,8 @@ public class InstanceNormalization: LayerWeightsNormalization
         {
             let (delta, dβ, dƔ) = Normalization.backward(
                 delta: layer.getDelta(depth: depth, batch: batch),
-                xHat: _xHat[depth + nbChannels * batch],
-                σ2: _σ2[depth + nbChannels * batch],
+                xHat: layer._normBuffers.xHat[depth + nbChannels * batch],
+                σ2: layer._normBuffers.σ2[depth + nbChannels * batch],
                 Ɣ: _Ɣ.w[depth]
             )
             layer.setDelta(depth: depth, batch: batch, delta: delta)
@@ -1443,8 +1437,8 @@ public class InstanceNormalization: LayerWeightsNormalization
             )
             let (delta, dβ, dƔ) = Normalization.backward(
                 delta: layer.getDelta(depth: depth, batch: batch),
-                xHat: _xHat[depth + nbChannels * batch],
-                σ2: _σ2[depth + nbChannels * batch],
+                xHat: layer._normBuffers.xHat[depth + nbChannels * batch],
+                σ2: layer._normBuffers.σ2[depth + nbChannels * batch],
                 Ɣ: Ɣ
             )
             layer.setDeltaPrev(depth: depth, batch: batch, delta: delta)
@@ -1479,34 +1473,6 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
     ///
     var _β: WeightBuffers! = nil
     
-    ///
-    /// Buffer of averages of data for the different independent batch normalization units.
-    /// Shape ~ (batch, nbNeurons).
-    ///
-    var _μ: FloatBuffer! = nil
-    ///
-    /// Buffer of deviations of data for the different independent batch normalization units.
-    /// Shape ~ (batch, nbNeurons).
-    ///
-    var _σ2: FloatBuffer! = nil
-    
-    ///
-    /// Buffer of data normalized without taking into account the biases and the weights.
-    /// Shape ~ (batch, nbNeurons, height, width).
-    ///
-    var _xHat: FloatBuffer! = nil
-    
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _sum1: FloatBuffer! = nil
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (nbNeurons,).
-    ///
-    var _sum2: FloatBuffer! = nil
-   
     /// GPU device on which model is executed.
     var _deviceID = 0
     
@@ -1547,10 +1513,6 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
     ///
     func resetKernel()
     {
-        _σ2 = nil
-        _xHat = nil
-        _sum1 = nil
-        _sum2 = nil
         
         _Ɣ?.reset()
         _β?.reset()
@@ -1624,9 +1586,9 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _xHat == nil
+        if layer._normBuffersGPU.xHat == nil
         {
-            _xHat = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.xHat = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons * width * height,
                 deviceID: _deviceID
             )
@@ -1637,13 +1599,13 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         )
         command.setBuffer(_β.w.metal, atIndex: 0)
         command.setBuffer(_Ɣ.w.metal, atIndex: 1)
-        command.setBuffer(_μ.metal, atIndex: 2)
-        command.setBuffer(_σ2.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 2)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 3)
         command.setBytes(pNbChannels, atIndex: 4)
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pDimensions, atIndex: 6)
         command.setBuffer(layer.outs.metal, atIndex: 7)
-        command.setBuffer(_xHat.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons * width,
@@ -1668,9 +1630,9 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _xHat == nil
+        if layer._normBuffersGPU.xHat == nil
         {
-            _xHat = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.xHat = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons * width * height,
                 deviceID: _deviceID
             )
@@ -1681,13 +1643,13 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         )
         command.setBuffer(layerFirst.outs.metal, atIndex: 0)
         command.setBuffer(layerLast.outs.metal, atIndex: 1)
-        command.setBuffer(_μ.metal, atIndex: 2)
-        command.setBuffer(_σ2.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 2)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 3)
         command.setBytes(pNbChannels, atIndex: 4)
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pDimensions, atIndex: 6)
         command.setBuffer(layer.outs.metal, atIndex: 7)
-        command.setBuffer(_xHat.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons * width,
@@ -1708,9 +1670,9 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _μ == nil
+        if layer._normBuffersGPU.μ == nil
         {
-            _μ = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.μ = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
         }
@@ -1722,7 +1684,7 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbChannels, atIndex: 1)
         command.setBytes(pNbBatch, atIndex: 2)
         command.setBytes(pDimensions, atIndex: 3)
-        command.setBuffer(_μ.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 4)
         
         command.dispatchThreads(width: _nbNeurons, height: batchSize)
         command.enqueue()
@@ -1741,9 +1703,9 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _μ == nil
+        if layer._normBuffersGPU.μ == nil
         {
-            _μ = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.μ = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
         }
@@ -1755,7 +1717,7 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbChannels, atIndex: 1)
         command.setBytes(pNbBatch, atIndex: 2)
         command.setBytes(pDimensions, atIndex: 3)
-        command.setBuffer(_μ.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 4)
         
         command.dispatchThreads(width: _nbNeurons, height: batchSize)
         command.enqueue()
@@ -1773,9 +1735,9 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _σ2 == nil
+        if layer._normBuffersGPU.σ2 == nil
         {
-            _σ2 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.σ2 = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
         }
@@ -1784,11 +1746,11 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
             "computeInstanceNormConvσ2", deviceID: _deviceID
         )
         command.setBuffer(layer.outs.metal, atIndex: 0)
-        command.setBuffer(_μ.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 1)
         command.setBytes(pNbChannels, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pDimensions, atIndex: 4)
-        command.setBuffer(_σ2.metal, atIndex: 5)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 5)
         
         command.dispatchThreads(width: _nbNeurons, height: batchSize)
         command.enqueue()
@@ -1807,9 +1769,9 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         
-        if _σ2 == nil
+        if layer._normBuffersGPU.σ2 == nil
         {
-            _σ2 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.σ2 = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
         }
@@ -1818,11 +1780,11 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
             "computeInstanceNormConvσ2", deviceID: _deviceID
         )
         command.setBuffer(layerFirst.outs.metal, atIndex: 0)
-        command.setBuffer(_μ.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 1)
         command.setBytes(pNbChannels, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pDimensions, atIndex: 4)
-        command.setBuffer(_σ2.metal, atIndex: 5)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 5)
         
         command.dispatchThreads(width: _nbNeurons, height: batchSize)
         command.enqueue()
@@ -1844,11 +1806,11 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let command = MetalKernel.get.createCommand(
             "backwardInstanceNormConv", deviceID: _deviceID
         )
-        command.setBuffer(_σ2.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 0)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
-        command.setBuffer(_sum1.metal, atIndex: 3)
-        command.setBuffer(_sum2.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 4)
         command.setBytes(pNbChannels, atIndex: 5)
         command.setBytes(pNbBatch, atIndex: 6)
         command.setBytes(pDimensions, atIndex: 7)
@@ -1881,11 +1843,11 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
             "backward1AdaIN", deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_σ2.metal, atIndex: 1)
-        command.setBuffer(_xHat.metal, atIndex: 2)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 2)
         command.setBuffer(layerLast.outs.metal, atIndex: 3)
-        command.setBuffer(_sum1.metal, atIndex: 4)
-        command.setBuffer(_sum2.metal, atIndex: 5)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 5)
         command.setBytes(pNbChannels, atIndex: 6)
         command.setBytes(pNbBatch, atIndex: 7)
         command.setBytes(pDimensions, atIndex: 8)
@@ -1911,12 +1873,12 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         let pAccumulate: [UInt32] = layer.accumulateDeltaWeights ? [1] : [0]
         
-        if _sum1 == nil
+        if layer._normBuffersGPU.sum1 == nil
         {
-            _sum1 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.sum1 = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
-            _sum2 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.sum2 = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
         }
@@ -1925,14 +1887,14 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
             "backwardWeightsInstanceNormConv", deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
         command.setBytes(pNbChannels, atIndex: 3)
         command.setBytes(pNbBatch, atIndex: 4)
         command.setBytes(pDimensions, atIndex: 5)
         command.setBytes(pAccumulate, atIndex: 6)
-        command.setBuffer(_sum1.metal, atIndex: 7)
-        command.setBuffer(_sum2.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 7)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 8)
         command.setBuffer(_Ɣ.g.metal, atIndex: 9)
         command.setBuffer(_β.g.metal, atIndex: 10)
         
@@ -1953,12 +1915,12 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
         let pDimensions: [UInt32] = [UInt32(width), UInt32(height)]
         let pDirty: [UInt32] = layerLast.dirty ? [1] : [0]
         
-        if _sum1 == nil
+        if layer._normBuffersGPU.sum1 == nil
         {
-            _sum1 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.sum1 = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
-            _sum2 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.sum2 = FloatBuffer(nbElems: 
                 batchSize * _nbNeurons, deviceID: _deviceID
             )
         }
@@ -1967,14 +1929,14 @@ class InstanceNormalizationGPU: LayerWeightsNormalization
             "backward2AdaIN", deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(layerLast.outs.metal, atIndex: 2)
         command.setBytes(pNbChannels, atIndex: 3)
         command.setBytes(pNbBatch, atIndex: 4)
         command.setBytes(pDimensions, atIndex: 5)
         command.setBytes(pDirty, atIndex: 6)
-        command.setBuffer(_sum1.metal, atIndex: 7)
-        command.setBuffer(_sum2.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 7)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 8)
         command.setBuffer(layerLast.delta.metal, atIndex: 9)
         
         command.dispatchThreads(width: _nbNeurons, height: batchSize)
@@ -2004,18 +1966,6 @@ public class LayerNormalization: LayerWeightsNormalization
     /// Shape ~ (nbNeurons,).
     ///
     var _β: WeightArrays! = nil
-    
-    ///
-    /// List of deviations of data for the different independent batch normalization units.
-    /// Shape ~ ((batch x sequence),).
-    ///
-    var _σ2 = [Double]()
-    
-    ///
-    /// The list of data normalized without taking into account the biases and the weights.
-    /// Shape ~ ((batch x sequence), (nbNeurons)).
-    ///
-    var _xHat = [[Double]]()
     
     /// Weights in the CPU execution context.
     override var weights: [Float]
@@ -2063,8 +2013,6 @@ public class LayerNormalization: LayerWeightsNormalization
     ///
     func resetKernel()
     {
-        _σ2 = []
-        _xHat = []
         
         _Ɣ?.reset()
         _β?.reset()
@@ -2225,12 +2173,12 @@ public class LayerNormalization: LayerWeightsNormalization
     /// Apply the forward pass in the CPU execution context.
     func forward(_ layer: LayerNormSeq)
     {
-        if _σ2.count == 0
+        if layer._normBuffers.σ2.count == 0
         {
-            _σ2 = [Double](
+            layer._normBuffers.σ2 = [Double](
                 repeating: 0.0, count: layer.batchSize * layer.sequence
             )
-            _xHat = [[Double]](
+            layer._normBuffers.xHat = [[Double]](
                 repeating: [],
                 count: layer.batchSize * layer.sequence * _nbNeurons
             )
@@ -2245,8 +2193,8 @@ public class LayerNormalization: LayerWeightsNormalization
             Ɣ.append(_Ɣ.w[depth])
         }
                 
-        _xHat.withUnsafeMutableBufferPointer { xHatPointer in
-        _σ2.withUnsafeMutableBufferPointer { σ2Pointer in
+        layer._normBuffers.xHat.withUnsafeMutableBufferPointer { xHatPointer in
+        layer._normBuffers.σ2.withUnsafeMutableBufferPointer { σ2Pointer in
         Concurrency.slice(sequence)
         {
             (seq: Int) in
@@ -2288,8 +2236,8 @@ public class LayerNormalization: LayerWeightsNormalization
             
             let delta2 = Normalization.backward(
                 delta: delta1,
-                xHat: _xHat[seq + sequence * batch],
-                σ2: _σ2[seq + sequence * batch],
+                xHat: layer._normBuffers.xHat[seq + sequence * batch],
+                σ2: layer._normBuffers.σ2[seq + sequence * batch],
                 Ɣ: Ɣ
             )
             layer.setDelta(batch: batch, seq: seq, delta: delta2)
@@ -2298,7 +2246,9 @@ public class LayerNormalization: LayerWeightsNormalization
             {
                 deltaβ[depth] += delta1[depth]
                 deltaƔ[depth] +=
-                    _xHat[seq + sequence * batch][depth] * delta1[depth]
+                    layer._normBuffers.xHat[
+                        seq + sequence * batch
+                    ][depth] * delta1[depth]
             }
         }}
         
@@ -2338,34 +2288,6 @@ class LayerNormalizationGPU: LayerWeightsNormalization
     ///
     var _β: WeightBuffers! = nil
     
-    ///
-    /// Buffer of averages of data for the different independent batch normalization units.
-    /// Shape ~ (batch, sequence).
-    ///
-    var _μ: FloatBuffer! = nil
-    ///
-    /// Buffer of deviations of data for the different independent batch normalization units.
-    /// Shape ~ (batch, sequence).
-    ///
-    var _σ2: FloatBuffer! = nil
-    
-    ///
-    /// Buffer of data normalized without taking into account the biases and the weights.
-    /// Shape ~ (batch, sequence, nbNeurons).
-    ///
-    var _xHat: FloatBuffer! = nil
-    
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (batch, sequence).
-    ///
-    var _sum1: FloatBuffer! = nil
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (batch, sequence).
-    ///
-    var _sum2: FloatBuffer! = nil
-   
     /// GPU device on which model is executed.
     var _deviceID = 0
     
@@ -2406,10 +2328,6 @@ class LayerNormalizationGPU: LayerWeightsNormalization
     ///
     func resetKernel()
     {
-        _σ2 = nil
-        _xHat = nil
-        _sum1 = nil
-        _sum2 = nil
         
         _Ɣ?.reset()
         _β?.reset()
@@ -2482,9 +2400,9 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         
-        if _xHat == nil
+        if layer._normBuffersGPU.xHat == nil
         {
-            _xHat = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.xHat = FloatBuffer(nbElems: 
                 batchSize * sequence * _nbNeurons,
                 deviceID: _deviceID
             )
@@ -2498,13 +2416,13 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         )
         command.setBuffer(_β.w.metal, atIndex: 0)
         command.setBuffer(_Ɣ.w.metal, atIndex: 1)
-        command.setBuffer(_μ.metal, atIndex: 2)
-        command.setBuffer(_σ2.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 2)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 3)
         command.setBytes(pNbNeurons, atIndex: 4)
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pSequence, atIndex: 6)
         command.setBuffer(layer.outs.metal, atIndex: 7)
-        command.setBuffer(_xHat.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons / coeff,
@@ -2523,9 +2441,9 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         
-        if _μ == nil
+        if layer._normBuffersGPU.μ == nil
         {
-            _μ = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.μ = FloatBuffer(nbElems: 
                 batchSize * sequence, deviceID: _deviceID
             )
         }
@@ -2539,7 +2457,7 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbNeurons, atIndex: 1)
         command.setBytes(pNbBatch, atIndex: 2)
         command.setBytes(pSequence, atIndex: 3)
-        command.setBuffer(_μ.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 4)
         
         command.dispatchThreads(width: sequence, height: batchSize)
         command.enqueue()
@@ -2555,9 +2473,9 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         
-        if _σ2 == nil
+        if layer._normBuffersGPU.σ2 == nil
         {
-            _σ2 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.σ2 = FloatBuffer(nbElems: 
                 batchSize * sequence, deviceID: _deviceID
             )
         }
@@ -2568,11 +2486,11 @@ class LayerNormalizationGPU: LayerWeightsNormalization
             kernel, deviceID: _deviceID
         )
         command.setBuffer(layer.outs.metal, atIndex: 0)
-        command.setBuffer(_μ.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.μ.metal, atIndex: 1)
         command.setBytes(pNbNeurons, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pSequence, atIndex: 4)
-        command.setBuffer(_σ2.metal, atIndex: 5)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 5)
         
         command.dispatchThreads(width: sequence, height: batchSize)
         command.enqueue()
@@ -2597,11 +2515,11 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         let command = MetalKernel.get.createCommand(
             kernel, deviceID: _deviceID
         )
-        command.setBuffer(_σ2.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 0)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
-        command.setBuffer(_sum1.metal, atIndex: 3)
-        command.setBuffer(_sum2.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 4)
         command.setBytes(pNbNeurons, atIndex: 5)
         command.setBytes(pNbBatch, atIndex: 6)
         command.setBytes(pSequence, atIndex: 7)
@@ -2624,12 +2542,12 @@ class LayerNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         
-        if _sum1 == nil
+        if layer._normBuffersGPU.sum1 == nil
         {
-            _sum1 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.sum1 = FloatBuffer(nbElems: 
                 batchSize * sequence, deviceID: _deviceID
             )
-            _sum2 = FloatBuffer(nbElems: 
+            layer._normBuffersGPU.sum2 = FloatBuffer(nbElems: 
                 batchSize * sequence, deviceID: _deviceID
             )
         }
@@ -2640,13 +2558,13 @@ class LayerNormalizationGPU: LayerWeightsNormalization
             kernel, deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
         command.setBytes(pNbNeurons, atIndex: 3)
         command.setBytes(pNbBatch, atIndex: 4)
         command.setBytes(pSequence, atIndex: 5)
-        command.setBuffer(_sum1.metal, atIndex: 6)
-        command.setBuffer(_sum2.metal, atIndex: 7)
+        command.setBuffer(layer._normBuffersGPU.sum1.metal, atIndex: 6)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 7)
         
         command.dispatchThreads(width: sequence, height: batchSize)
         command.enqueue()
@@ -2670,7 +2588,7 @@ class LayerNormalizationGPU: LayerWeightsNormalization
             kernel, deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBytes(pNbNeurons, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pSequence, atIndex: 4)
@@ -2697,18 +2615,6 @@ public class RMSNormalization: LayerWeightsNormalization
     /// Shape ~ (nbNeurons,).
     ///
     var _Ɣ: WeightArrays! = nil
-    
-    ///
-    /// List of deviations of data for the different independent batch normalization units.
-    /// Shape ~ ((batch x sequence),).
-    ///
-    var _σ2 = [Double]()
-    
-    ///
-    /// The list of data normalized without taking into account the biases and the weights.
-    /// Shape ~ ((batch x sequence), (nbNeurons)).
-    ///
-    var _xHat = [[Double]]()
     
     /// Weights in the CPU execution context.
     override var weights: [Float]
@@ -2752,8 +2658,6 @@ public class RMSNormalization: LayerWeightsNormalization
     ///
     func resetKernel()
     {
-        _σ2 = []
-        _xHat = []
         
         _Ɣ?.reset()
     }
@@ -2865,12 +2769,12 @@ public class RMSNormalization: LayerWeightsNormalization
     /// Apply the forward pass in the CPU execution context.
     func forward(_ layer: RMSNormSeq)
     {
-        if _σ2.count == 0
+        if layer._normBuffers.σ2.count == 0
         {
-            _σ2 = [Double](
+            layer._normBuffers.σ2 = [Double](
                 repeating: 0.0, count: layer.batchSize * layer.sequence
             )
-            _xHat = [[Double]](
+            layer._normBuffers.xHat = [[Double]](
                 repeating: [],
                 count: layer.batchSize * layer.sequence * _nbNeurons
             )
@@ -2883,8 +2787,8 @@ public class RMSNormalization: LayerWeightsNormalization
             Ɣ.append(_Ɣ.w[depth])
         }
                 
-        _xHat.withUnsafeMutableBufferPointer { xHatPointer in
-        _σ2.withUnsafeMutableBufferPointer { σ2Pointer in
+        layer._normBuffers.xHat.withUnsafeMutableBufferPointer { xHatPointer in
+        layer._normBuffers.σ2.withUnsafeMutableBufferPointer { σ2Pointer in
         Concurrency.slice(sequence)
         {
             (seq: Int) in
@@ -2926,8 +2830,8 @@ public class RMSNormalization: LayerWeightsNormalization
             
             let delta2 = Normalization.backwardΣ(
                 delta: delta1,
-                xHat: _xHat[seq + sequence * batch],
-                σ2: _σ2[seq + sequence * batch],
+                xHat: layer._normBuffers.xHat[seq + sequence * batch],
+                σ2: layer._normBuffers.σ2[seq + sequence * batch],
                 Ɣ: Ɣ,
                 addUnitOffset: layer.addUnitOffset,
                 eps: layer._eps
@@ -2937,7 +2841,9 @@ public class RMSNormalization: LayerWeightsNormalization
             for depth in 0..<_nbNeurons
             {
                 deltaƔ[depth] +=
-                    _xHat[seq + sequence * batch][depth] * delta1[depth]
+                    layer._normBuffers.xHat[
+                        seq + sequence * batch
+                    ][depth] * delta1[depth]
             }
         }}
         
@@ -2970,24 +2876,6 @@ class RMSNormalizationGPU: LayerWeightsNormalization
     ///
     var _Ɣ: WeightBuffers! = nil
     
-    ///
-    /// Buffer of deviations of data for the different independent batch normalization units.
-    /// Shape ~ (batch, sequence).
-    ///
-    var _σ2: FloatBuffer! = nil
-    
-    ///
-    /// Buffer of data normalized without taking into account the biases and the weights.
-    /// Shape ~ (batch, sequence, nbNeurons).
-    ///
-    var _xHat: FloatBuffer! = nil
-    
-    ///
-    /// Buffer used to compute backward pass.
-    /// Shape ~ (batch, sequence).
-    ///
-    var _sum2: FloatBuffer! = nil
-   
     /// GPU device on which model is executed.
     var _deviceID = 0
     
@@ -3026,9 +2914,6 @@ class RMSNormalizationGPU: LayerWeightsNormalization
     ///
     func resetKernel()
     {
-        _σ2 = nil
-        _xHat = nil
-        _sum2 = nil
         
         _Ɣ?.reset()
     }
@@ -3097,9 +2982,9 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         let pAddUnitOffset: [UInt32] = layer.addUnitOffset ? [1] : [0]
         let pEps: [Float] = [Float(layer._eps)]
         
-        if _xHat == nil
+        if layer._normBuffersGPU.xHat == nil
         {
-            _xHat = FloatBuffer(nbElems:
+            layer._normBuffersGPU.xHat = FloatBuffer(nbElems:
                 batchSize * sequence * _nbNeurons,
                 deviceID: _deviceID
             )
@@ -3109,14 +2994,14 @@ class RMSNormalizationGPU: LayerWeightsNormalization
             "forwardRMSNormSeq", deviceID: _deviceID
         )
         command.setBuffer(_Ɣ.w.metal, atIndex: 0)
-        command.setBuffer(_σ2.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 1)
         command.setBytes(pNbNeurons, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pSequence, atIndex: 4)
         command.setBytes(pAddUnitOffset, atIndex: 5)
         command.setBytes(pEps, atIndex: 6)
         command.setBuffer(layer.outs.metal, atIndex: 7)
-        command.setBuffer(_xHat.metal, atIndex: 8)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 8)
         
         command.dispatchThreads(
             width: _nbNeurons,
@@ -3135,9 +3020,9 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         let pSequence: [UInt32] = [UInt32(sequence)]
         
-        if _σ2 == nil
+        if layer._normBuffersGPU.σ2 == nil
         {
-            _σ2 = FloatBuffer(nbElems:
+            layer._normBuffersGPU.σ2 = FloatBuffer(nbElems:
                 batchSize * sequence, deviceID: _deviceID
             )
         }
@@ -3149,7 +3034,7 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         command.setBytes(pNbNeurons, atIndex: 1)
         command.setBytes(pNbBatch, atIndex: 2)
         command.setBytes(pSequence, atIndex: 3)
-        command.setBuffer(_σ2.metal, atIndex: 4)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 4)
         
         command.dispatchThreads(width: sequence, height: batchSize)
         command.enqueue()
@@ -3173,10 +3058,10 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         let command = MetalKernel.get.createCommand(
             "backwardRMSNormSeq", deviceID: _deviceID
         )
-        command.setBuffer(_σ2.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.σ2.metal, atIndex: 0)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
-        command.setBuffer(_sum2.metal, atIndex: 3)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 3)
         command.setBytes(pNbNeurons, atIndex: 4)
         command.setBytes(pNbBatch, atIndex: 5)
         command.setBytes(pSequence, atIndex: 6)
@@ -3202,9 +3087,9 @@ class RMSNormalizationGPU: LayerWeightsNormalization
         let pSequence: [UInt32] = [UInt32(sequence)]
         let pAddUnitOffset: [UInt32] = layer.addUnitOffset ? [1] : [0]
         
-        if _sum2 == nil
+        if layer._normBuffersGPU.sum2 == nil
         {
-            _sum2 = FloatBuffer(nbElems:
+            layer._normBuffersGPU.sum2 = FloatBuffer(nbElems:
                 batchSize * sequence, deviceID: _deviceID
             )
         }
@@ -3213,13 +3098,13 @@ class RMSNormalizationGPU: LayerWeightsNormalization
             "backwardWeights1RMSNormSeq", deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBuffer(_Ɣ.w.metal, atIndex: 2)
         command.setBytes(pNbNeurons, atIndex: 3)
         command.setBytes(pNbBatch, atIndex: 4)
         command.setBytes(pSequence, atIndex: 5)
         command.setBytes(pAddUnitOffset, atIndex: 6)
-        command.setBuffer(_sum2.metal, atIndex: 7)
+        command.setBuffer(layer._normBuffersGPU.sum2.metal, atIndex: 7)
         
         command.dispatchThreads(width: sequence, height: batchSize)
         command.enqueue()
@@ -3240,7 +3125,7 @@ class RMSNormalizationGPU: LayerWeightsNormalization
             "backwardWeights2RMSNormSeq", deviceID: _deviceID
         )
         command.setBuffer(layer.delta.metal, atIndex: 0)
-        command.setBuffer(_xHat.metal, atIndex: 1)
+        command.setBuffer(layer._normBuffersGPU.xHat.metal, atIndex: 1)
         command.setBytes(pNbNeurons, atIndex: 2)
         command.setBytes(pNbBatch, atIndex: 3)
         command.setBytes(pSequence, atIndex: 4)

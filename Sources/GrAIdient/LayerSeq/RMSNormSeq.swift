@@ -13,6 +13,11 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     /// Instance normalization in the GPU execution context.
     var _normGPU: RMSNormalizationGPU? = nil
     
+    /// Computation buffers of the normalization, never shared between layers.
+    var _normBuffers = NormalizationBuffers()
+    /// Computation buffers of the normalization, never shared between layers.
+    var _normBuffersGPU = NormalizationBuffersGPU()
+    
     /// Whether to add unit offset or not.
     var addUnitOffset: Bool
     
@@ -302,6 +307,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     public override func resetKernelCPU()
     {
         super.resetKernelCPU()
+        _normBuffers = NormalizationBuffers()
         norm?.resetKernel()
     }
     ///
@@ -312,6 +318,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     public override func resetKernelGPU()
     {
         super.resetKernelGPU()
+        _normBuffersGPU = NormalizationBuffersGPU()
         _normGPU?.resetKernel()
     }
     
@@ -323,6 +330,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     public override func initKernelCPU()
     {
         super.initKernelCPU()
+        _normBuffers = NormalizationBuffers()
         
         if let norm = _normGPU
         {
@@ -347,6 +355,7 @@ public class RMSNormSeq: ActivationSeq, LayerUpdate, LayerWithActivation
     public override func initKernelGPU()
     {
         super.initKernelGPU()
+        _normBuffersGPU = NormalizationBuffersGPU()
         
         if let norm = _normGPU
         {

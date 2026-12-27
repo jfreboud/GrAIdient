@@ -17,6 +17,11 @@ public class AdaIN: LayerMerge2D
     /// Instance normalization in the GPU execution context.
     var _normGPU: InstanceNormalizationGPU? = nil
     
+    /// Computation buffers of the normalization, never shared between layers.
+    var _normBuffers = NormalizationBuffers()
+    /// Computation buffers of the normalization, never shared between layers.
+    var _normBuffersGPU = NormalizationBuffersGPU()
+    
     /// Get instance normalization in the CPU execution context.
     var norm: InstanceNormalization?
     {
@@ -177,6 +182,7 @@ public class AdaIN: LayerMerge2D
     public override func resetKernelCPU()
     {
         super.resetKernelCPU()
+        _normBuffers = NormalizationBuffers()
         norm?.resetKernel()
     }
     ///
@@ -187,6 +193,7 @@ public class AdaIN: LayerMerge2D
     public override func resetKernelGPU()
     {
         super.resetKernelGPU()
+        _normBuffersGPU = NormalizationBuffersGPU()
         _normGPU?.resetKernel()
     }
     
@@ -198,6 +205,7 @@ public class AdaIN: LayerMerge2D
     public override func initKernelCPU()
     {
         super.initKernelCPU()
+        _normBuffers = NormalizationBuffers()
         
         if let norm = _normGPU
         {
@@ -222,6 +230,7 @@ public class AdaIN: LayerMerge2D
     public override func initKernelGPU()
     {
         super.initKernelGPU()
+        _normBuffersGPU = NormalizationBuffersGPU()
         
         if let norm = _normGPU
         {

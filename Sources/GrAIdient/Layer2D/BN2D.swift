@@ -13,6 +13,11 @@ public class BN2D: Activation2D, LayerUpdate, LayerWithActivation
     /// Batch normalization in the GPU execution context.
     var _normGPU: BatchNormalizationGPU? = nil
     
+    /// Computation buffers of the normalization, never shared between layers.
+    var _normBuffers = NormalizationBuffers()
+    /// Computation buffers of the normalization, never shared between layers.
+    var _normBuffersGPU = NormalizationBuffersGPU()
+    
     /// Whether to compute weights' gradients or not.
     public var computeDeltaWeights: Bool = true
     
@@ -350,6 +355,7 @@ public class BN2D: Activation2D, LayerUpdate, LayerWithActivation
     public override func resetKernelCPU()
     {
         super.resetKernelCPU()
+        _normBuffers = NormalizationBuffers()
         norm?.resetKernel()
     }
     ///
@@ -360,6 +366,7 @@ public class BN2D: Activation2D, LayerUpdate, LayerWithActivation
     public override func resetKernelGPU()
     {
         super.resetKernelGPU()
+        _normBuffersGPU = NormalizationBuffersGPU()
         _normGPU?.resetKernel()
     }
     
@@ -371,6 +378,7 @@ public class BN2D: Activation2D, LayerUpdate, LayerWithActivation
     public override func initKernelCPU()
     {
         super.initKernelCPU()
+        _normBuffers = NormalizationBuffers()
         
         if let norm = _normGPU
         {
@@ -396,6 +404,7 @@ public class BN2D: Activation2D, LayerUpdate, LayerWithActivation
     public override func initKernelGPU()
     {
         super.initKernelGPU()
+        _normBuffersGPU = NormalizationBuffersGPU()
         
         if let norm = _normGPU
         {
