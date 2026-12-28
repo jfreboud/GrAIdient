@@ -37,5 +37,5 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 - A new layer hyperparameter is a **required** `init` argument (no default), as `theta` in `RoPESeq` and `eps` in `RMSNormSeq`: every call site must state it. It is serialized, passed on by `copy` and `removeActivation`, and decoded with `decodeIfPresent`, falling back to the former value.
 - Hyperparameters in the LLM examples come from the model's own config (`params.json`, `config.json`), both in Swift and in the Python reference.
 - Where code goes: a generic differentiable primitive belongs in this repo, with its gradient tests; interpretability logic belongs in GrAIl.
-- This is a fork: keep diffs vs. upstream reviewable and avoid gratuitous divergence.
+- Work stays on this fork: nothing goes back to `owkin/GrAIdient`, so divergence from it is not a constraint.
 - `CHANGELOG.md` is maintained: under `[unreleased]`, one line per PR, newest first, made of the PR title verbatim followed by a link to the PR (`<title> [#N](https://github.com/jfreboud/GrAIdient/pull/N)\`; every line ends with `\` except the last).
