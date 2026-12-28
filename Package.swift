@@ -38,6 +38,10 @@ let package = Package(
             dependencies: ["GrAIdient", "GrAITestsUtils"]
         ),
         .testTarget(
+            name: "GrAIBenchmarks",
+            dependencies: ["GrAIdient"]
+        ),
+        .testTarget(
             name: "GrAITorchTests",
             dependencies: ["GrAIdient", "PythonKit"],
             resources: [

@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+🚨 test(metal): benchmark dense matrix products against MPS and matmul2d [#9](https://github.com/jfreboud/GrAIdient/pull/9)\
 🐛 fix(layer): do not share computation buffers between layers copied in place [#8](https://github.com/jfreboud/GrAIdient/pull/8)\
 🐛 fix(metal): keep the BN moving mean on GPU and fix flaky tests [#7](https://github.com/jfreboud/GrAIdient/pull/7)\
 🐛 fix(metal): free shared buffer memory only once the GPU is done with it [#6](https://github.com/jfreboud/GrAIdient/pull/6)\

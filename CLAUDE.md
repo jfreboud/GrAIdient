@@ -16,6 +16,7 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 | `Sources/GrAITestsUtils` | Trainer, gradient/flow-checking helpers |
 | `Tests/GrAITests` | Pure-Swift unit tests, incl. `NLPTests.swift` |
 | `Tests/GrAITorchTests` | Reference comparisons against PyTorch via PythonKit — needs a Python env (`Base/python_lib`) |
+| `Tests/GrAIBenchmarks` | Benchmark of the dense matrix products (layers vs MPS and `matmul2d`), no Python |
 | `Tests/GrAIExamples` | End-to-end examples: CIFAR/VGG, Transformer, `LLMExample.swift` (Mistral 7B, Llama 2/3, Gemma2-2B; weight paths hardcoded to local disk, loaded via PythonKit) |
 
 ## Building and testing
@@ -23,6 +24,7 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 - swift-tools 5.7, macOS 13+, Swift 5 language mode. Tests use **XCTest** — follow that convention here (Swift Testing is the convention in GrAIl only).
 - Command-line builds need the full Xcode toolchain: `xcode-select -p` must point at `/Applications/Xcode.app/Contents/Developer` (CommandLineTools lacks some libraries). If it does not, prefix commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 - Fast check: `swift build`. Unit tests: `swift test --filter GrAITests`.
+- Dense layers benchmark: `swift test -c release --filter GrAIBenchmarks` (skipped in debug; under a minute, about 2.5 GB, on mains power). It saves `matmul-<gpu>.md`, ignored by git. Run it before and after changing a dense kernel, with nothing else using the GPU.
 - `GrAITorchTests` and `GrAIExamples` require a configured Python env (`graiexamples`, with `python_lib` installed in editable mode from `Tests/GrAIExamples/Base`) and local model weights. The LLM examples read the `GRAI_WEIGHTS_DIR` environment variable, one folder per model (`mistral-7B-Instruct-v0.3`, `Meta-Llama-3-8B-Instruct`, `llama-2-7b-chat`, `gemma-2-2b-it`), and skip when it or the model is missing. A run holds 38–42 GB in memory: do not run them casually. Example: `GRAI_WEIGHTS_DIR=/path/to/weights swift test -c release --filter GrAIExamples.LLMExampleTests/testPredict1`.
 - New layers require gradient tests (reference-value comparison, < 1% relative tolerance); follow existing patterns in `Tests/GrAITests`.
 
@@ -35,5 +37,5 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 - A new layer hyperparameter is a **required** `init` argument (no default), as `theta` in `RoPESeq` and `eps` in `RMSNormSeq`: every call site must state it. It is serialized, passed on by `copy` and `removeActivation`, and decoded with `decodeIfPresent`, falling back to the former value.
 - Hyperparameters in the LLM examples come from the model's own config (`params.json`, `config.json`), both in Swift and in the Python reference.
 - Where code goes: a generic differentiable primitive belongs in this repo, with its gradient tests; interpretability logic belongs in GrAIl.
-- This is a fork: keep diffs vs. upstream reviewable and avoid gratuitous divergence.
+- Work stays on this fork: nothing goes back to `owkin/GrAIdient`, so divergence from it is not a constraint.
 - `CHANGELOG.md` is maintained: under `[unreleased]`, one line per PR, newest first, made of the PR title verbatim followed by a link to the PR (`<title> [#N](https://github.com/jfreboud/GrAIdient/pull/N)\`; every line ends with `\` except the last).
