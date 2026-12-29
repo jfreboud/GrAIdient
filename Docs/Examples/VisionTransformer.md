@@ -90,16 +90,16 @@ conda env remove --name graiexamples
 ## Benchmarks
 
 To benchmark the time performance of the Vision Transformer model, 
-look at 
-[TransformerBenchmark](../../Tests/GrAIExamples/TransformerBenchmark.swift) 
-and rename 
-`_test_TrainTransformer` and `_test_EvalTransformer` into 
-`test_TrainTransformer` and `test_EvalTransformer`.
+run 
+[TransformerBenchmark](../../Tests/GrAIBenchmarks/TransformerBenchmark.swift) 
+in release mode. It needs no Python environment:
 
-The test `test_TrainTransformer` will measure the time spent for training the 
-VisionTransformer model for 20 steps.
+```bash
+swift test -c release --filter GrAIBenchmarks.TransformerBenchmark
+```
 
-The test `test_EvalTransformer` will measure the time spent for running the 
-VisionTransformer model in inference for 20 steps.
+It measures, in float32 and float16, the time of one training step 
+(ViT-S/16) and of one inference step (ViT-B/16) on a batch of 64 images, 
+and saves the results in `transformer-<gpu>.md`.
 
-Note that for both tests, the data is random and fixed once and for all.
+Note that the data is random and fixed once and for all.

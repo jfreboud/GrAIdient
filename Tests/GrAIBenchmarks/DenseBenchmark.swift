@@ -7,35 +7,9 @@ import XCTest
 import Metal
 import GrAIdient
 
-private func shell(_ command: String) -> String
-{
-    let process = Process()
-    let pipe = Pipe()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", command]
-    process.standardOutput = pipe
-    process.standardError = FileHandle.nullDevice
-    guard (try? process.run()) != nil else
-    {
-        return "unknown"
-    }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    let output = String(data: data, encoding: .utf8) ?? ""
-    return output.trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
 // -----------------------------------------------------------------------------
 // Timing
 // -----------------------------------------------------------------------------
-
-/// Wait for every command previously committed to the queue.
-private func synchronize()
-{
-    let command = MetalKernel.get.getQueue(deviceID: 0).makeCommandBuffer()!
-    command.commit()
-    command.waitUntilCompleted()
-}
 
 /// Median duration in seconds of one submission, after a warm-up.
 private func medianDuration(_ submit: () throws -> Void) rethrows -> Double
@@ -90,7 +64,7 @@ private func relativeError(_ values: [Float], _ reference: [Float]) -> Float
 
 /// Time the matrix products of the dense layers against MPS and `matmul2d`.
 ///
-///     swift test -c release --filter GrAIBenchmarks
+///     swift test -c release --filter GrAIBenchmarks.DenseBenchmark
 ///
 final class DenseBenchmark: XCTestCase
 {
@@ -114,25 +88,11 @@ final class DenseBenchmark: XCTestCase
         defer { GrAI.Precision.float = true }
         GrAI.Gradient.batch = true
 
-        let device = MetalKernel.get.getDevice(deviceID: 0)
-        let system = ProcessInfo.processInfo.operatingSystemVersionString
-        let commit = shell("git rev-parse --short HEAD")
-        let modified = shell("git status --porcelain").isEmpty ?
-            "" : " (modified)"
-        var matrixUnits = false
-        if #available(macOS 26.0, *)
-        {
-            matrixUnits = device.supportsFamily(.apple10)
-        }
         let start = Date()
 
         emit("# Dense matrix products")
         emit("")
-        emit("- GPU: \(device.name), Apple10 family (matrix units): \(matrixUnits)")
-        emit("- macOS: \(system)")
-        emit("- Commit: \(commit)\(modified)")
-        emit("- Power: \(shell("pmset -g batt | head -1"))")
-        emit("- Date: \(ISO8601DateFormatter().string(from: start))")
+        environment().forEach(emit)
         emit("")
         emit("Time of one product in ms, then effective TFLOPS (2 x rows x in x out).")
         emit("Errors are the largest difference with the float32 result of the layer,")
@@ -268,11 +228,7 @@ final class DenseBenchmark: XCTestCase
         }
         emit(String(format: "Total: %.0f s.", -start.timeIntervalSinceNow))
 
-        let path = "matmul-" +
-            device.name.replacingOccurrences(of: " ", with: "-") + ".md"
-        try (report.joined(separator: "\n") + "\n")
-            .write(toFile: path, atomically: true, encoding: .utf8)
-        print("Saved to \(path).")
+        try save(report, prefix: "matmul")
 
         XCTAssertEqual(failures, 0, "Some results differ from the reference.")
         #endif
