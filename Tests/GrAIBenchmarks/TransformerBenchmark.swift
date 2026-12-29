@@ -1,6 +1,6 @@
 //
 // TransformerBenchmark.swift
-// GrAIExamples
+// GrAIBenchmarks
 //
 // Created by Jean-François Reboud on 21/12/2023.
 //
@@ -8,23 +8,21 @@
 import XCTest
 import GrAIdient
 
-/// Benchmark time spent for training or evaluating a Vision Transformer model with fake data.
+/// Time one step of training and of inference of a Vision Transformer model
+/// with fake data, in float32 and float16.
+///
+///     swift test -c release --filter GrAIBenchmarks.TransformerBenchmark
+///
 final class TransformerBenchmark: XCTestCase
 {
     /// Batch size of data.
     let _batchSize = 64
     /// Size of one image (height and width are the same).
     let _size = 224
-    
-    // Initialize test.
-    override func setUp()
-    {
-        setPythonLib()
-        _ = MetalKernel.get
-        
-        GrAI.Opti.GPU = true
-        GrAI.Precision.float = true
-    }
+    /// Number of steps run before the measured ones.
+    let _nbWarmUps = 2
+    /// Number of measured steps.
+    let _nbSteps = 10
     
     ///
     /// Get optimizer parameters for model training.
@@ -216,8 +214,56 @@ final class TransformerBenchmark: XCTestCase
         return model
     }
     
-    /// Test: train a ViT model.
-    func _test_TrainTransformer()
+    ///
+    /// Run the warm-up steps then the measured ones.
+    ///
+    /// - Parameter step: One step, which may return before the GPU is done.
+    /// - Returns: The median, the smallest and the largest durations in seconds.
+    ///
+    private func _measure(
+        _ step: () throws -> Void)
+        rethrows -> (median: Double, min: Double, max: Double)
+    {
+        var durations = [Double]()
+        for i in 0..<_nbWarmUps + _nbSteps
+        {
+            try autoreleasepool
+            {
+                let start = DispatchTime.now().uptimeNanoseconds
+                try step()
+                synchronize()
+                let end = DispatchTime.now().uptimeNanoseconds
+                
+                if i >= _nbWarmUps
+                {
+                    durations.append(Double(end - start) * 1e-9)
+                }
+            }
+        }
+        durations.sort()
+        let median = (
+            durations[(_nbSteps - 1) / 2] + durations[_nbSteps / 2]
+        ) / 2.0
+        return (median, durations.first!, durations.last!)
+    }
+    
+    /// Random images, in the current precision.
+    private func _buildData() -> FloatBuffer
+    {
+        let nbElems = _batchSize * 3 * _size * _size
+        let data = FloatBuffer(nbElems: nbElems, deviceID: 0, shared: true)
+        var dataBuffer = (0..<nbElems).map { _ in Float.random(in: -1..<1) }
+        data.initialize(array: &dataBuffer)
+        return data
+    }
+    
+    ///
+    /// Train a ViT-S/16 model.
+    ///
+    /// - Returns: The durations of a step and the loss of the last one.
+    ///
+    private func _train() throws
+        -> (time: (median: Double, min: Double, max: Double), loss: Float)
     {
         // Get optimizer parameters for iterating over batch size elements.
         let params = _getOptimizerParams(nbLoops: _batchSize)
@@ -243,99 +289,72 @@ final class TransformerBenchmark: XCTestCase
         let groundTruth = FloatBuffer(
             nbElems: _batchSize, deviceID: 0, shared: true
         )
-        var gtBuffer = [Float](repeating: 0.0, count: _batchSize)
-        for elem in 0..<_batchSize / 2
+        var gtBuffer = (0..<_batchSize).map
         {
-            gtBuffer[elem] = 0.0
-        }
-        for elem in _batchSize / 2..<_batchSize
-        {
-            gtBuffer[elem] = 1.0
+            Float($0 < _batchSize / 2 ? 0.0 : 1.0)
         }
         groundTruth.initialize(array: &gtBuffer)
         
         // Initialize data once and for all.
-        let data = FloatBuffer(
-            nbElems: _batchSize * 3 * _size * _size, deviceID: 0, shared: true
-        )
-        var dataBuffer = [Float](
-            repeating: 0.0, count: _batchSize * 3 * _size * _size
-        )
-        for i in 0..<_batchSize * 3 * _size * _size
-        {
-            dataBuffer[i] = Float.random(in: -1..<1)
-        }
-        data.initialize(array: &dataBuffer)
+        let data = _buildData()
         
-        let nbEpochs = 2
-        let nbSteps = 20
-        for epoch in 0..<nbEpochs
+        var loss: Float = 0.0
+        let time = try _measure
         {
-            print("EPOCH \(epoch + 1)/\(nbEpochs).")
+            // Reset gradient validity for backward pass
+            // and update the batch size (although here it stays the same).
+            transformer.updateKernel(batchSize: _batchSize)
             
-            let start1 = Date()
-            for step in 0..<nbSteps
-            {
-                let start2 = Date()
-                
-                // Reset gradient validity for backward pass
-                // and update the batch size (although here it stays the same).
-                transformer.updateKernel(batchSize: _batchSize)
-                
-                // Set data.
-                try! firstLayer.setDataGPU(
-                    data,
-                    batchSize: _batchSize,
-                    nbChannels: 3,
-                    height: _size,
-                    width: _size
-                )
-                
-                // Forward.
-                try! transformer.forward()
-                
-                // Apply loss derivative.
-                try! lastLayer.lossDerivativeGPU(
-                    groundTruth,
-                    batchSize: _batchSize,
-                    nbNeurons: 1
-                )
-                
-                // Backward.
-                try! transformer.backward()
-                
-                // Update weights.
-                try! transformer.update()
-                
-                // Get loss result.
-                // Note that backward is explicitly
-                // enabled by `applyGradient` whereas `getLoss` is
-                // just an indicator.
-                let loss = try! lastLayer.getLossGPU(
-                    groundTruth,
-                    batchSize: _batchSize,
-                    nbNeurons: 1
-                )
-                
-                // Update internal step.
-                // This is not mandatory except if we used another
-                // optimizer scheduler: see `_getOptimizerParams`.
-                transformer.incStep()
-                
-                let end2 = Date()
-                let timeSpent = end2.timeIntervalSince(start2)
-                print("Step \(step + 1)/\(nbSteps): " +
-                      "\(sqrt(loss)) in \(timeSpent)s.")
-            }
+            // Set data.
+            try firstLayer.setDataGPU(
+                data,
+                batchSize: _batchSize,
+                nbChannels: 3,
+                height: _size,
+                width: _size
+            )
             
-            let end1 = Date()
-            let timeSpent = end1.timeIntervalSince(start1)
-            print("Epoch \(epoch + 1), time spent: \(timeSpent)s.")
+            // Forward.
+            try transformer.forward()
+            
+            // Apply loss derivative.
+            try lastLayer.lossDerivativeGPU(
+                groundTruth,
+                batchSize: _batchSize,
+                nbNeurons: 1
+            )
+            
+            // Backward.
+            try transformer.backward()
+            
+            // Update weights.
+            try transformer.update()
+            
+            // Get loss result.
+            // Note that backward is explicitly
+            // enabled by `applyGradient` whereas `getLoss` is
+            // just an indicator.
+            loss = try lastLayer.getLossGPU(
+                groundTruth,
+                batchSize: _batchSize,
+                nbNeurons: 1
+            )
+            
+            // Update internal step.
+            // This is not mandatory except if we used another
+            // optimizer scheduler: see `_getOptimizerParams`.
+            transformer.incStep()
         }
+        return (time, loss)
     }
     
-    /// Test: evaluate a ViT model.
-    func _test_EvalTransformer()
+    ///
+    /// Evaluate a ViT-B/16 model.
+    ///
+    /// - Returns: The durations of a step and the predictions of the last one.
+    ///
+    private func _evaluate() throws
+        -> (time: (median: Double, min: Double, max: Double), preds: [Float])
     {
         // Build a model with randomly initialized weights.
         let transformer = _buildModel(
@@ -354,73 +373,114 @@ final class TransformerBenchmark: XCTestCase
         let firstLayer: Input2D = transformer.layers.first as! Input2D
         let lastLayer: MSE1D = transformer.layers.last as! MSE1D
         
-        // Initialize the ground truth once and for all.
-        let groundTruth = FloatBuffer(
-            nbElems: _batchSize, deviceID: 0, shared: true
-        )
-        var gtBuffer = [Float](repeating: 0.0, count: _batchSize)
-        for elem in 0..<_batchSize / 2
-        {
-            gtBuffer[elem] = 0.0
-        }
-        for elem in _batchSize / 2..<_batchSize
-        {
-            gtBuffer[elem] = 1.0
-        }
-        groundTruth.initialize(array: &gtBuffer)
-        
         // Initialize data once and for all.
-        let data = FloatBuffer(
-            nbElems: _batchSize * 3 * _size * _size, deviceID: 0, shared: true
-        )
-        var dataBuffer = [Float](
-            repeating: 0.0, count: _batchSize * 3 * _size * _size
-        )
-        for i in 0..<_batchSize * 3 * _size * _size
-        {
-            dataBuffer[i] = Float.random(in: -1..<1)
-        }
-        data.initialize(array: &dataBuffer)
+        let data = _buildData()
         
-        let nbEpochs = 2
-        let nbSteps = 20
-        for epoch in 0..<nbEpochs
+        var preds = [Float]()
+        let time = try _measure
         {
-            print("EPOCH \(epoch + 1)/\(nbEpochs).")
+            // Update the batch size (although here it stays the same).
+            transformer.updateKernel(batchSize: _batchSize)
             
-            let start1 = Date()
-            for step in 0..<nbSteps
+            // Set data.
+            try firstLayer.setDataGPU(
+                data,
+                batchSize: _batchSize,
+                nbChannels: 3,
+                height: _size,
+                width: _size
+            )
+            
+            // Forward.
+            try transformer.forward()
+            
+            // Get predictions.
+            preds = [Float](lastLayer.outs.download()[0..<_batchSize])
+            preds = preds.map { 1.0 / (1.0 + exp(-$0)) } // Sigmoid.
+        }
+        return (time, preds)
+    }
+    
+    func testVisionTransformer() throws
+    {
+        #if DEBUG
+        throw XCTSkip("Benchmarks only run with `-c release`.")
+        #else
+        var report = [String]()
+        
+        func emit(_ line: String)
+        {
+            print(line)
+            fflush(stdout)
+            report.append(line)
+        }
+        
+        _ = MetalKernel.get
+        GrAI.Opti.GPU = true
+        // Settings are global: leave float precision to the tests that follow.
+        defer { GrAI.Precision.float = true }
+        GrAI.Gradient.batch = true
+        
+        let start = Date()
+        
+        emit("# Vision Transformer")
+        emit("")
+        environment().forEach(emit)
+        emit("")
+        emit("Time of one step in ms on a batch of \(_batchSize) images of " +
+             "\(_size) x \(_size),")
+        emit("over \(_nbSteps) steps after \(_nbWarmUps) warm-up steps. " +
+             "Training: ViT-S/16, forward,")
+        emit("backward and update. Inference: ViT-B/16, forward.")
+        emit("")
+        emit("| Precision | Phase | median | min | max |")
+        emit("|---|---|---:|---:|---:|")
+        
+        func row(
+            _ precision: String, _ phase: String,
+            _ time: (median: Double, min: Double, max: Double))
+        {
+            emit("| \(precision) | \(phase) | " + String(
+                format: "%.0f | %.0f | %.0f |",
+                time.median * 1e3, time.min * 1e3, time.max * 1e3
+            ))
+        }
+        
+        for precision in ["float32", "float16"]
+        {
+            if precision == "float16"
             {
-                let start2 = Date()
-                
-                // Reset gradient validity for backward pass
-                // and update the batch size (although here it stays the same).
-                transformer.updateKernel(batchSize: _batchSize)
-                
-                // Set data.
-                try! firstLayer.setDataGPU(
-                    data,
-                    batchSize: _batchSize,
-                    nbChannels: 3,
-                    height: _size,
-                    width: _size
-                )
-                
-                // Forward.
-                try! transformer.forward()
-                
-                // Get predictions.
-                var preds = [Float](lastLayer.outs.download()[0..<_batchSize])
-                preds = preds.map { 1.0 / (1.0 + exp(-$0)) } // Sigmoid.
-                
-                let end2 = Date()
-                let timeSpent = end2.timeIntervalSince(start2)
-                print("Step \(step + 1)/\(nbSteps): in \(timeSpent)s.")
+                GrAI.Precision.float16 = true
+            }
+            else
+            {
+                GrAI.Precision.float = true
             }
             
-            let end1 = Date()
-            let timeSpent = end1.timeIntervalSince(start1)
-            print("Epoch \(epoch + 1), time spent: \(timeSpent)s.")
+            try autoreleasepool
+            {
+                let training = try _train()
+                row(precision, "training", training.time)
+                XCTAssert(
+                    training.loss.isFinite,
+                    "\(precision): loss is \(training.loss)."
+                )
+            }
+            try autoreleasepool
+            {
+                let inference = try _evaluate()
+                row(precision, "inference", inference.time)
+                XCTAssert(
+                    inference.preds.allSatisfy { $0.isFinite },
+                    "\(precision): predictions are not finite."
+                )
+            }
         }
+        
+        emit("")
+        emit(String(format: "Total: %.0f s.", -start.timeIntervalSinceNow))
+        
+        try save(report, prefix: "transformer")
+        #endif
     }
 }
