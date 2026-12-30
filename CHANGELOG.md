@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+🚨 test(layer_seq): cover dense kernels at real sizes [#11](https://github.com/jfreboud/GrAIdient/pull/11)\
 🚨 test(metal): benchmark Vision Transformer steps without Python [#10](https://github.com/jfreboud/GrAIdient/pull/10)\
 🚨 test(metal): benchmark dense matrix products against MPS and matmul2d [#9](https://github.com/jfreboud/GrAIdient/pull/9)\
 🐛 fix(layer): do not share computation buffers between layers copied in place [#8](https://github.com/jfreboud/GrAIdient/pull/8)\
