@@ -2314,6 +2314,7 @@ class Layer2D16FlowTests: Input2DMSE1DCase
         
         _ = MetalKernel.get
         GrAI.Opti.GPU = true
+        GrAI.Precision.float = true
         
         setOptimizerParams(params: &optimizerParams)
         optimizerParams.nbLoops = 3

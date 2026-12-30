@@ -983,6 +983,7 @@ class LayerSeq48FlowTests: Input2DMSE1DCase
         batchSize = 16
         _ = MetalKernel.get
         GrAI.Opti.GPU = true
+        GrAI.Precision.float = true
         
         setOptimizerParams(params: &optimizerParams)
         optimizerParams.nbLoops = 3
@@ -1045,7 +1046,7 @@ class LayerSeq48FlowTests: Input2DMSE1DCase
     func testFullyConnectedSeq() throws
     {
         let trainer = _buildTrainer("FullyConnectedSeq")
-        run(trainer, diffThreshold: 0.005)
+        run(trainer)
     }
 }
 
@@ -2996,6 +2997,7 @@ class LayerCAMSeqTests: XCTestCase
         batchSize = 5
         _ = MetalKernel.get
         GrAI.Opti.GPU = true
+        GrAI.Precision.float = true
         
         setOptimizerParams(params: &optimizerParams)
         optimizerParams.nbLoops = 3
@@ -3493,6 +3495,7 @@ class VQGradSeqTests: XCTestCase
         batchSize = 5
         _ = MetalKernel.get
         GrAI.Opti.GPU = true
+        GrAI.Precision.float = true
         
         setOptimizerParams(params: &optimizerParams)
         optimizerParams.nbLoops = 3
