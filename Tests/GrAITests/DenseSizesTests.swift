@@ -118,9 +118,16 @@ class DenseSizesTests: XCTestCase
             {
                 GrAI.Precision.float16 = true
             }
-            XCTAssert(MetalKernel.get.hasKernel(
-                "flSeqMatMulForward", deviceID: 0
-            ))
+            for kernel in [
+                "flSeqMatMulForward",
+                "flMatMulBackward",
+                "flMatMulBatchDerWeights"
+            ]
+            {
+                XCTAssert(
+                    MetalKernel.get.hasKernel(kernel, deviceID: 0), kernel
+                )
+            }
         }
     }
 
@@ -166,6 +173,80 @@ class DenseSizesTests: XCTestCase
         XCTAssert(outs[computed...].allSatisfy { $0 == -1.0 })
     }
     
+    ///
+    /// The backward of `FullyConnected` adds to deltas which are not dirty and
+    /// to accumulated gradients. A batch smaller than the allocated one must
+    /// leave the remaining deltas untouched, even with a partial tile.
+    ///
+    func testFlatAccumulation() throws
+    {
+        for float16 in [false, true]
+        {
+            if float16
+            {
+                GrAI.Precision.float16 = true
+            }
+            for matmul2d in [true, false]
+            {
+                GrAI.Opti.matmul2d = matmul2d
+                try _checkFlatAccumulation()
+            }
+        }
+    }
+
+    private func _checkFlatAccumulation() throws
+    {
+        let context = ModelContext(name: "DenseAccumulation", curID: 0)
+        let params = GrAI.Model.Params(context: context)
+        let (nbIn, nbOut) = (68, 66)
+
+        let input = Input1D(nbNeurons: nbIn, params: params)
+        let layer = try FullyConnected(
+            layerPrev: input, nbNeurons: nbOut,
+            activation: nil, biases: false, params: params
+        )
+        layer.initLinks([input])
+        layer.weightsCPU = [Float](repeating: 1.0, count: nbOut * nbIn)
+        layer.initWeightsGPU()
+
+        input.computeDelta = true
+        input.batchSize = 70
+        layer.batchSize = 70
+        try input.checkStateForwardGPU(batchSize: 70)
+        try layer.checkStateForwardGPU(batchSize: 70)
+        try layer.checkStateBackwardGPU(batchSize: 70)
+        try input.checkStateBackwardGPU(batchSize: 70)
+
+        var inputs = [Float](repeating: 1.0, count: 70 * nbIn)
+        input.outs.initialize(array: &inputs)
+        var deltas = [Float](repeating: 1.0, count: 70 * nbOut)
+        layer.delta.initialize(array: &deltas)
+        var sentinel = [Float](repeating: -1.0, count: 70 * nbIn)
+        input.delta.initialize(array: &sentinel)
+
+        input.batchSize = 3
+        layer.batchSize = 3
+
+        // First pass: overwrite both.
+        input.dirty = true
+        layer.accumulateDeltaWeights = false
+        try layer.backwardGPU()
+        // Second pass: add to both.
+        input.dirty = false
+        layer.accumulateDeltaWeights = true
+        try layer.backwardGPU()
+        layer.dirty = false
+
+        // 2 passes of 66 neurons, then 2 passes of 3 rows, all equal to 1.
+        let delta: [Float] = input.delta.download()
+        let computed = 3 * nbIn
+        XCTAssert(delta[..<computed].allSatisfy { $0 == Float(2 * nbOut) })
+        XCTAssert(delta[computed...].allSatisfy { $0 == -1.0 })
+
+        let grads: [Float] = try layer.getDeltaWeightsGPU()
+        XCTAssert(grads.allSatisfy { $0 == 6.0 })
+    }
+
     private func _checkAll(tolerance: Double) throws
     {
         for (i, sizes) in SEQUENCE_CASES.enumerated()
@@ -319,8 +400,11 @@ class DenseSizesTests: XCTestCase
             let error = _error(result, reference)
             var bound = tolerance
             // Worst measured error with `matmul2d`: 6.2e-4 in float16,
-            // where it accumulates in a higher precision.
-            if !flat && product == "forward" && GrAI.Precision.float16 &&
+            // where it accumulates in a higher precision. The biases
+            // gradients and the backward of `FullyConnectedSeq` do not use it.
+            let matMulProduct = product == "forward" ||
+                (flat && product != "biases gradients")
+            if matMulProduct && GrAI.Precision.float16 &&
                 GrAI.Opti.matmul2d && MetalKernel.get.hasKernel(
                     "flSeqMatMulForward", deviceID: 0
                 )

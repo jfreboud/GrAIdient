@@ -1207,6 +1207,30 @@ public class MetalCommand
         )
     }
     
+    ///
+    /// Dispatch one threadgroup of 4 SIMD-groups per 64 x 64 tile of a matrix,
+    /// as the `matmul2d` kernels expect.
+    ///
+    /// - Parameters:
+    ///     - width: The number of columns of the matrix.
+    ///     - height: The number of rows of the matrix.
+    ///
+    func dispatchTiles(width: Int, height: Int)
+    {
+        dispatchThreadgroups(
+            threadgroupsPerGrid: MTLSize(
+                width: (width + 63) / 64,
+                height: (height + 63) / 64,
+                depth: 1
+            ),
+            threadsPerThreadgroup: MTLSize(
+                width: threadExecutionWidth * 4,
+                height: 1,
+                depth: 1
+            )
+        )
+    }
+    
     /// Enqueue command and start job.
     public func enqueue()
     {

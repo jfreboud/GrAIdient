@@ -16,7 +16,7 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 | `Sources/GrAITestsUtils` | Trainer, gradient/flow-checking helpers |
 | `Tests/GrAITests` | Pure-Swift unit tests, incl. `NLPTests.swift` |
 | `Tests/GrAITorchTests` | Reference comparisons against PyTorch via PythonKit — needs a Python env (`Base/python_lib`) |
-| `Tests/GrAIBenchmarks` | Benchmarks of the dense matrix products (layers vs MPS and `matmul2d`) and of a Vision Transformer step, no Python |
+| `Tests/GrAIBenchmarks` | Benchmarks of the dense matrix products (layers vs MPS and `matmul2d`), of a sparse autoencoder step and of a Vision Transformer step, no Python |
 | `Tests/GrAIExamples` | End-to-end examples: CIFAR/VGG, Transformer, `LLMExample.swift` (Mistral 7B, Llama 2/3, Gemma2-2B; weight paths hardcoded to local disk, loaded via PythonKit) |
 
 ## Building and testing
@@ -25,6 +25,7 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 - Command-line builds need the full Xcode toolchain: `xcode-select -p` must point at `/Applications/Xcode.app/Contents/Developer` (CommandLineTools lacks some libraries). If it does not, prefix commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 - Fast check: `swift build`. Unit tests: `swift test --filter GrAITests`.
 - Dense layers benchmark: `swift test -c release --filter GrAIBenchmarks.DenseBenchmark` (skipped in debug; under a minute, about 2.5 GB, on mains power). It saves `matmul-<gpu>.md`, ignored by git. Run it before and after changing a dense kernel, with nothing else using the GPU.
+- SAE benchmark: `swift test -c release --filter GrAIBenchmarks.SAEBenchmark` times one training step of a sparse autoencoder, with and without `matmul2d`, and saves `sae-<gpu>.md`.
 - Model benchmark: `swift test -c release --filter GrAIBenchmarks.TransformerBenchmark` times one training and one inference step in float32 and float16, under the same conditions, and saves `transformer-<gpu>.md`. It is the end-to-end check of a kernel change.
 - `GrAITorchTests` and `GrAIExamples` require a configured Python env (`graiexamples`, with `python_lib` installed in editable mode from `Tests/GrAIExamples/Base`) and local model weights. The LLM examples read the `GRAI_WEIGHTS_DIR` environment variable, one folder per model (`mistral-7B-Instruct-v0.3`, `Meta-Llama-3-8B-Instruct`, `llama-2-7b-chat`, `gemma-2-2b-it`), and skip when it or the model is missing. A run holds 38–42 GB in memory: do not run them casually. Example: `GRAI_WEIGHTS_DIR=/path/to/weights swift test -c release --filter GrAIExamples.LLMExampleTests/testPredict1`.
 - New layers require gradient tests (reference-value comparison, < 1% relative tolerance); follow existing patterns in `Tests/GrAITests`.

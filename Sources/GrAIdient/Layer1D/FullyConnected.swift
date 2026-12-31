@@ -887,6 +887,14 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
         }
     }
     
+    /// Whether to run a product with its `matmul2d` kernel.
+    private func _useMatMul(_ kernel: String) -> Bool
+    {
+        return GrAI.Opti.matmul2d && MetalKernel.get.hasKernel(
+            kernel, deviceID: deviceID
+        )
+    }
+    
     ///
     /// Apply the forward pass in the GPU execution context.
     ///
@@ -906,8 +914,11 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
         let pNbNeuronsPrev: [UInt32] = [UInt32(nbNeuronsPrev)]
         let pNbBatch: [UInt32] = [UInt32(batchSize)]
         
+        // The product of `FullyConnectedSeq`, with a sequence of 1.
+        let useMatMul = _useMatMul("flSeqMatMulForward")
+        
         let command = MetalKernel.get.createCommand(
-            "flForward", deviceID: deviceID
+            useMatMul ? "flSeqMatMulForward" : "flForward", deviceID: deviceID
         )
         command.setBuffer(outsPrev.metal, atIndex: 0)
         command.setBuffer(_wBuffers.w.metal, atIndex: 1)
@@ -915,12 +926,19 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
         command.setBytes(pNbNeurons, atIndex: 3)
         command.setBytes(pNbNeuronsPrev, atIndex: 4)
         command.setBytes(pNbBatch, atIndex: 5)
-        command.setBuffer(outs.metal, atIndex: 6)
         
-        command.dispatchThreads(
-            width: nbNeurons,
-            height: batchSize
-        )
+        if useMatMul
+        {
+            let pSequence: [UInt32] = [1]
+            command.setBytes(pSequence, atIndex: 6)
+            command.setBuffer(outs.metal, atIndex: 7)
+            command.dispatchTiles(width: nbNeurons, height: batchSize)
+        }
+        else
+        {
+            command.setBuffer(outs.metal, atIndex: 6)
+            command.dispatchThreads(width: nbNeurons, height: batchSize)
+        }
         command.enqueue()
     }
     
@@ -1042,8 +1060,11 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
             let pNbBatch: [UInt32] = [UInt32(batchSize)]
             let pDirty: [UInt32] = layerPrev.dirty ? [1] : [0]
             
+            let useMatMul = _useMatMul("flMatMulBackward")
+            
             let command = MetalKernel.get.createCommand(
-                "flBackward", deviceID: deviceID
+                useMatMul ? "flMatMulBackward" : "flBackward",
+                deviceID: deviceID
             )
             command.setBuffer(delta.metal, atIndex: 0)
             command.setBuffer(_wBuffers.w.metal, atIndex: 1)
@@ -1053,10 +1074,14 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
             command.setBytes(pDirty, atIndex: 5)
             command.setBuffer(deltaPrev!.metal, atIndex: 6)
             
-            command.dispatchThreads(
-                width: weightWidth,
-                height: batchSize
-            )
+            if useMatMul
+            {
+                command.dispatchTiles(width: weightWidth, height: batchSize)
+            }
+            else
+            {
+                command.dispatchThreads(width: weightWidth, height: batchSize)
+            }
             command.enqueue()
             
             propagateDirty()
@@ -1078,8 +1103,12 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
                 // -------------------------------------------------------------
                 // Compute Gradients per batch
                 // -------------------------------------------------------------
+                let useMatMul = _useMatMul("flMatMulBatchDerWeights")
+                
                 command = MetalKernel.get.createCommand(
-                    "flBatchDerWeights", deviceID: deviceID
+                    useMatMul ?
+                        "flMatMulBatchDerWeights" : "flBatchDerWeights",
+                    deviceID: deviceID
                 )
                 command.setBuffer(outsPrev.metal, atIndex: 0)
                 command.setBuffer(delta.metal, atIndex: 1)
@@ -1089,10 +1118,18 @@ public class FullyConnected: Activation1D, LayerWithActivation, LayerWeightInit
                 command.setBytes(pAccumulate, atIndex: 5)
                 command.setBuffer(_wBuffers.g.metal, atIndex: 6)
                 
-                command.dispatchThreads(
-                    width: nbNeurons,
-                    height: weightWidth
-                )
+                if useMatMul
+                {
+                    command.dispatchTiles(
+                        width: weightWidth, height: nbNeurons
+                    )
+                }
+                else
+                {
+                    command.dispatchThreads(
+                        width: nbNeurons, height: weightWidth
+                    )
+                }
                 command.enqueue()
                 
                 if _updateBiases
