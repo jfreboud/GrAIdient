@@ -40,6 +40,12 @@ public class GrAI
                 }
             }
         }
+        ///
+        /// Whether the layers that can use `matmul2d` do so (macOS 26 and a
+        /// GPU supporting Metal 4). Otherwise, they use the generic kernels.
+        ///
+        public static var matmul2d: Bool = true
+        
         /// Get/Set run on GPU.
         public static var GPU: Bool
         {

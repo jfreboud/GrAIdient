@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Metal
 
 /// Layer with a sequential shape neural structure, weights and biases and an activation function.
 public class FullyConnectedSeq: ActivationSeq,
@@ -814,9 +815,18 @@ public class FullyConnectedSeq: ActivationSeq,
             let pNbBatch: [UInt32] = [UInt32(batchSize)]
             let pSequence: [UInt32] = [UInt32(sequence)]
             
+            let useMatMul = GrAI.Opti.matmul2d && MetalKernel.get.hasKernel(
+                "flSeqMatMulForward", deviceID: deviceID
+            )
+            
             let kernel: String
             let coeff: Int
-            if layerPrev.nbNeurons % 4 == 0 && batchSize % 8 == 0
+            if useMatMul
+            {
+                kernel = "flSeqMatMulForward"
+                coeff = 1
+            }
+            else if layerPrev.nbNeurons % 4 == 0 && batchSize % 8 == 0
             {
                 kernel = "flSeq48Forward"
                 coeff = 8
@@ -844,10 +854,29 @@ public class FullyConnectedSeq: ActivationSeq,
             command.setBytes(pSequence, atIndex: 6)
             command.setBuffer(outs.metal, atIndex: 7)
             
-            command.dispatchThreads(
-                width: nbNeurons,
-                height: (batchSize / coeff) * sequence
-            )
+            if useMatMul
+            {
+                // One threadgroup of 4 SIMD-groups per 64 x 64 tile.
+                command.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(
+                        width: (nbNeurons + 63) / 64,
+                        height: (batchSize * sequence + 63) / 64,
+                        depth: 1
+                    ),
+                    threadsPerThreadgroup: MTLSize(
+                        width: command.threadExecutionWidth * 4,
+                        height: 1,
+                        depth: 1
+                    )
+                )
+            }
+            else
+            {
+                command.dispatchThreads(
+                    width: nbNeurons,
+                    height: (batchSize / coeff) * sequence
+                )
+            }
             command.enqueue()
         }
     }
