@@ -13,3 +13,4 @@ DerivedData/
 __pycache__/
 matmul-*.md
 transformer-*.md
+sae-*.md

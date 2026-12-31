@@ -39,6 +39,21 @@ private func medianDuration(_ submit: () throws -> Void) rethrows -> Double
     return durations[durations.count / 2]
 }
 
+///
+/// Keep the GPU busy, so that the first measure is not taken on a cold GPU,
+/// whose clock is still low.
+///
+private func warmUpGPU(seconds: Double) throws
+{
+    let layer = try LayerCase(DenseShape.all[0])
+    let start = Date()
+    while -start.timeIntervalSinceNow < seconds
+    {
+        try layer.run(.forward)
+        synchronize()
+    }
+}
+
 /// Largest difference with the reference, relative to its largest value.
 private func relativeError(_ values: [Float], _ reference: [Float]) -> Float
 {
@@ -131,6 +146,8 @@ final class DenseBenchmark: XCTestCase
             emit("| Layer | Sizes (rows x in x out) | Product " +
                  "| GrAIdient | MPS | matmul2d | errors |")
             emit("|---|---|---|---:|---:|---:|---|")
+
+            try autoreleasepool { try warmUpGPU(seconds: 1.0) }
 
             for shape in DenseShape.all
             {

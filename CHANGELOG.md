@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+🚀 perf(layer1d): run the FullyConnected products with matmul2d [#13](https://github.com/jfreboud/GrAIdient/pull/13)\
 🚀 perf(layer_seq): run the FullyConnectedSeq forward with matmul2d [#12](https://github.com/jfreboud/GrAIdient/pull/12)\
 🚨 test(layer_seq): cover dense kernels at real sizes [#11](https://github.com/jfreboud/GrAIdient/pull/11)\
 🚨 test(metal): benchmark Vision Transformer steps without Python [#10](https://github.com/jfreboud/GrAIdient/pull/10)\

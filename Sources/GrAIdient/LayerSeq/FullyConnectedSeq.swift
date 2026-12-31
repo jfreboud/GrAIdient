@@ -856,18 +856,9 @@ public class FullyConnectedSeq: ActivationSeq,
             
             if useMatMul
             {
-                // One threadgroup of 4 SIMD-groups per 64 x 64 tile.
-                command.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(
-                        width: (nbNeurons + 63) / 64,
-                        height: (batchSize * sequence + 63) / 64,
-                        depth: 1
-                    ),
-                    threadsPerThreadgroup: MTLSize(
-                        width: command.threadExecutionWidth * 4,
-                        height: 1,
-                        depth: 1
-                    )
+                command.dispatchTiles(
+                    width: nbNeurons,
+                    height: batchSize * sequence
                 )
             }
             else
