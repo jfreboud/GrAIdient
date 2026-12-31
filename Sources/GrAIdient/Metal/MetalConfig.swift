@@ -638,3 +638,14 @@ let CONFIG_KERNELS =
         "vqGradSeqForwardHalf",
     ],
 ]
+
+/// Kernels using `matmul2d`: they are only built for Metal 4 (macOS 26).
+let CONFIG_KERNELS_MATMUL2D =
+[
+    "FullyConnectedSeqMatMulFloat": [
+        "flSeqMatMulForwardFloat",
+    ],
+    "FullyConnectedSeqMatMulHalf": [
+        "flSeqMatMulForwardHalf",
+    ],
+]

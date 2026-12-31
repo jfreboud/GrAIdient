@@ -5,7 +5,7 @@
 
 import XCTest
 import Accelerate
-import GrAIdient
+@testable import GrAIdient
 
 /// Sizes of one dense layer and of its input.
 private struct DenseCase
@@ -73,11 +73,19 @@ class DenseSizesTests: XCTestCase
     override func tearDown()
     {
         GrAI.Precision.float = true
+        GrAI.Opti.matmul2d = true
     }
 
     func testFloat32() throws
     {
         // Worst measured error: 1.9e-6 (forward, 2048 -> 512, 256 rows).
+        try _checkAll(tolerance: 5e-6)
+    }
+    
+    /// The generic kernels, used before macOS 26.
+    func testFloat32WithoutMatMul2d() throws
+    {
+        GrAI.Opti.matmul2d = false
         try _checkAll(tolerance: 5e-6)
     }
 
@@ -87,7 +95,77 @@ class DenseSizesTests: XCTestCase
         // Worst measured error: 1.8e-2 (forward, 2048 -> 512, 256 rows).
         try _checkAll(tolerance: 4e-2)
     }
+    
+    func testFloat16WithoutMatMul2d() throws
+    {
+        GrAI.Opti.matmul2d = false
+        GrAI.Precision.float16 = true
+        try _checkAll(tolerance: 4e-2)
+    }
+    
+    /// Kernels that fail to build are silently replaced by the generic ones.
+    func testMatMul2dIsBuilt() throws
+    {
+        guard #available(macOS 26.0, *),
+              MetalKernel.get.getDevice(deviceID: 0).supportsFamily(.metal4)
+        else
+        {
+            throw XCTSkip("`matmul2d` needs macOS 26 and Metal 4.")
+        }
+        for float16 in [false, true]
+        {
+            if float16
+            {
+                GrAI.Precision.float16 = true
+            }
+            XCTAssert(MetalKernel.get.hasKernel(
+                "flSeqMatMulForward", deviceID: 0
+            ))
+        }
+    }
 
+    ///
+    /// A forward with a batch smaller than the allocated one must leave the
+    /// remaining outputs untouched, even with a partial tile.
+    ///
+    func testForwardSmallerBatch() throws
+    {
+        let context = ModelContext(name: "DenseBatch", curID: 0)
+        let params = GrAI.Model.Params(context: context)
+        let (sequence, nbIn, nbOut) = (13, 68, 66)
+        
+        let input = InputSeq(
+            sequence: sequence, nbNeurons: nbIn, params: params
+        )
+        let layer = FullyConnectedSeq(
+            layerPrev: input, nbNeurons: nbOut,
+            activation: nil, biases: true, params: params
+        )
+        layer.initLinks([input])
+        layer.weightsCPU = [Float](repeating: 1.0, count: nbOut * (nbIn + 1))
+        layer.initWeightsGPU()
+        
+        input.batchSize = 8
+        layer.batchSize = 8
+        try input.checkStateForwardGPU(batchSize: 8)
+        try layer.checkStateForwardGPU(batchSize: 8)
+        
+        var inputs = [Float](repeating: 1.0, count: 8 * sequence * nbIn)
+        input.outs.initialize(array: &inputs)
+        var sentinel = [Float](repeating: -1.0, count: 8 * sequence * nbOut)
+        layer.outs.initialize(array: &sentinel)
+        
+        input.batchSize = 3
+        layer.batchSize = 3
+        try layer.forwardGPU()
+        
+        let outs = layer.outs.download()
+        let computed = 3 * sequence * nbOut
+        // 68 inputs and one bias, all equal to 1.
+        XCTAssert(outs[..<computed].allSatisfy { $0 == Float(nbIn + 1) })
+        XCTAssert(outs[computed...].allSatisfy { $0 == -1.0 })
+    }
+    
     private func _checkAll(tolerance: Double) throws
     {
         for (i, sizes) in SEQUENCE_CASES.enumerated()
@@ -239,10 +317,20 @@ class DenseSizesTests: XCTestCase
                 continue
             }
             let error = _error(result, reference)
+            var bound = tolerance
+            // Worst measured error with `matmul2d`: 6.2e-4 in float16,
+            // where it accumulates in a higher precision.
+            if !flat && product == "forward" && GrAI.Precision.float16 &&
+                GrAI.Opti.matmul2d && MetalKernel.get.hasKernel(
+                    "flSeqMatMulForward", deviceID: 0
+                )
+            {
+                bound = 2e-3
+            }
             // Also false when the error is NaN.
             XCTAssert(
-                error <= tolerance,
-                "\(name), \(product): error \(error) above \(tolerance)."
+                error <= bound,
+                "\(name), \(product): error \(error) above \(bound)."
             )
         }
     }

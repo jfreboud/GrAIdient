@@ -164,6 +164,20 @@ public class MetalKernel
     }
     
     ///
+    /// Whether a kernel has been built on a GPU device, for the current
+    /// precision.
+    ///
+    /// - Parameters:
+    ///     - pipeline: The name of the command.
+    ///     - deviceID: The GPU device where to execute the command.
+    /// - Returns: Whether `createCommand` can be called.
+    ///
+    func hasKernel(_ pipeline: String, deviceID: Int) -> Bool
+    {
+        return _context.hasKernel(pipeline, deviceID: deviceID)
+    }
+    
+    ///
     /// Create a new command to execute on the GPU.
     ///
     /// - Parameters:
@@ -383,6 +397,12 @@ private class MetalListDevices
         return _listDevices[deviceID].queue
     }
     
+    /// Whether a kernel has been built on a GPU device.
+    func hasKernel(_ pipeline: String, deviceID: Int) -> Bool
+    {
+        return _listDevices[deviceID].hasKernel(pipeline)
+    }
+    
     ///
     /// Create a new command to execute on the GPU.
     ///
@@ -522,6 +542,7 @@ private class MetalDevice
         _queue = _device.makeCommandQueue()!
         
         _initKernels()
+        _initMatMulKernels()
     }
     
     /// Initialize the GPU kernels' state.
@@ -553,6 +574,53 @@ private class MetalDevice
                 fatalError("Cannot init \(error.localizedDescription).")
             }
         }
+    }
+    
+    ///
+    /// Initialize the kernels using `matmul2d`, if the system and the GPU
+    /// support them. A failure is reported but not fatal: the layers then use
+    /// their generic kernels.
+    ///
+    private func _initMatMulKernels()
+    {
+        // The Metal 4 symbols need the macOS 26 SDK (Swift 6.2).
+        #if compiler(>=6.2)
+        guard #available(macOS 26.0, *), _device.supportsFamily(.metal4) else
+        {
+            return
+        }
+        
+        let options = MTLCompileOptions()
+        options.languageVersion = .version4_0
+        
+        for (libName, kernelNames) in CONFIG_KERNELS_MATMUL2D
+        {
+            let lib = Bundle.module.url(
+                forResource: libName,
+                withExtension: "metal",
+                subdirectory: "Kernel"
+            )!
+            do
+            {
+                let content = try String(contentsOf: lib)
+                let library = try _device.makeLibrary(
+                    source: content, options: options
+                )
+                for kernelName in kernelNames
+                {
+                    _buildKernel(
+                        name: kernelName,
+                        library: library,
+                        optimalThreadGroupSize: true
+                    )
+                }
+            }
+            catch let error
+            {
+                print("Cannot init \(libName): \(error.localizedDescription).")
+            }
+        }
+        #endif
     }
     
     ///
@@ -692,6 +760,13 @@ private class MetalDevice
         catch {
             fatalError("Impossible to build kernel \(name).")
         }
+    }
+    
+    /// Whether a kernel has been built for the current precision.
+    func hasKernel(_ pipeline: String) -> Bool
+    {
+        let suffix = GrAI.Precision.float16 ? "Half" : "Float"
+        return _pipelines[pipeline + suffix] != nil
     }
     
     ///
@@ -1117,6 +1192,17 @@ public class MetalCommand
     {
         _encoder.dispatchThreads(
             threadsPerGrid,
+            threadsPerThreadgroup: threadsPerThreadgroup
+        )
+    }
+    
+    /// Dispatch a grid expressed in threadgroups.
+    public func dispatchThreadgroups(
+        threadgroupsPerGrid: MTLSize,
+        threadsPerThreadgroup: MTLSize)
+    {
+        _encoder.dispatchThreadgroups(
+            threadgroupsPerGrid,
             threadsPerThreadgroup: threadsPerThreadgroup
         )
     }

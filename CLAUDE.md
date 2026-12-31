@@ -33,6 +33,7 @@ Swift + Metal deep-learning framework (training *and* inference) for Apple Silic
 
 - Swift, 4-space indent, Allman braces (opening brace on its own line).
 - Metal kernels come in Float/Half pairs and must be registered in `Metal/MetalConfig.swift`.
+- Kernels using `matmul2d` are registered in `CONFIG_KERNELS_MATMUL2D`: they are compiled for Metal 4, only on macOS 26. A layer using one keeps its generic kernel as a fallback, and both paths are tested (`GrAI.Opti.matmul2d = false`). A build failure only prints a message, so a test must check that the kernel exists.
 - Metal kernel parameters are ordered: input buffers, then constants (new ones last), then output buffers. Keep the `setBuffer`/`setBytes` indices in that order.
 - Float16 compute via `GrAI.Precision.float16`; GPU via `GrAI.Opti.GPU = true` after touching `MetalKernel.get`. In tests, set `GrAI.Opti.GPU = true` before `GrAI.Precision.float = true`: float precision with CPU optimization is a fatal error.
 - A new layer hyperparameter is a **required** `init` argument (no default), as `theta` in `RoPESeq` and `eps` in `RMSNormSeq`: every call site must state it. It is serialized, passed on by `copy` and `removeActivation`, and decoded with `decodeIfPresent`, falling back to the former value.
